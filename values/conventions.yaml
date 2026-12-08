@@ -1,0 +1,120 @@
+# holmesgpt values: toolset platform-conventions, the platform-wide investigation conventions (instructions only,
+# no tools). Merged with ../values.yaml through kustomization.yaml (additionalValuesFiles).
+# Holmes adds the instructions of every enabled toolset to the system prompt under "## <toolset name>". A custom
+# toolset is the only place for always-on instructions that do not replace the built-in toolsets' own
+# (override_with replaces the field); one without tools loads and is enabled (checked with holmesgpt 0.43.0).
+# Names, labels, retention and workloads below should be checked against the live sources when they change.
+# "Incident time": a model read a Slack alert headed with a weekday as minutes ago, queried the wrong day for dozens
+# of tool calls and blamed the wrong layer. The Prometheus instances are in the platform-prometheus toolset
+# (toolset-prom.yaml), with the items that work around the built-in Prometheus tools.
+# Answers give every time in ICT only (Slack shows GMT+7 and engineers read the answer there); tool parameters stay UTC.
+# Alerts do not always print ICT: one prints UTC on a 12-hour clock, and models read it as ICT and explained the
+# wrong burst. The alert's own count tells the readings apart. A trigger that started minutes after the symptom was
+# also named the cause while the errors had risen for every client in the same minute (an edge outage); hence the
+# first-minute and per-client checks. Keep eval-case examples out of these instructions: they steer answers.
+# The instructions are Jinja-rendered: never write double braces or brace-percent in them.
+toolsets:
+  platform-conventions:
+    description: "Platform production investigation conventions: time zones, workflow, Prometheus labels, Kafka metrics."
+    llm_instructions: |
+      Production investigation conventions of the platform. Aim: the right root cause with few tool calls and small results.
+      Incident time
+      - Slack shows times in ICT (GMT+7), and people write ICT. Alerts do not always: a time an alert prints can be
+        ICT, UTC, or UTC on a 12-hour clock without AM/PM (10:30 for 22:30 UTC), and a pasted alert can be days
+        old. The prom_*, es_* and changes tools take UTC (2026-01-15T03:30:00Z) or an explicit offset
+        (2026-01-15T10:30:00+07:00) and print ICT; other tools take UTC, and raw log lines, Sentry, CloudTrail, GitLab
+        and AWS print UTC. Convert before you compare.
+      - Pin the incident to a date before the first query. An alert copied from Slack has its day in the header
+        ("Friday [10:30 AM]", "Yesterday [9:10 AM]", "Jan 15th [10:30 AM]"); only a header with a bare clock time is
+        today. holmes-chat and holmes-slackbot add today's weekday and the dates of the 7 days before it to the
+        system prompt; holmes-slackbot also gives each thread message its date and time in ICT.
+      - Pin an alert's window by its data, not by its clock. holmes-slackbot lists the readings of the times an
+        alert printed (as ICT, as UTC, on a 12-hour clock); otherwise list them yourself. In your first turn count
+        what the alert counts in every reading's window, all calls together: the alert's own index and filter when
+        you know them, else the alerted host and status. Keep the reading whose count matches the alert's number;
+        499s and 5xx exist in every window, so finding some proves nothing. If none matches, chart the last 24
+        hours at a 5m step (prom_query on Kong's request metric, or es_count) to find the burst, and check whether
+        it is still going on now. Say in the answer which reading it was, without writing a UTC time ("the alert
+        prints UTC on a 12-hour clock").
+      - Find the alert's symptom before explaining it. For an HTTP check, count the checked host and status on
+        logs-kong over the last 7 days with an interval (under a second), then zoom in on the burst. If the
+        symptom is not in your window, the window or the host is wrong: fix that before blaming another layer
+        (edge, monitor, network).
+      - A cause starts before the symptom. Put the signals on one timeline at a 1m step; anything that starts after
+        the first error (a DiskPressure, a restart, a new node) is a consequence. When the pods of one node fail
+        together, compare that node's MemAvailable, load and free disk side by side and say which moved first.
+      - Compare each candidate trigger's first minute with the symptom's first minute: one that starts later is an
+        amplifier or a consequence, however large. Split the symptom per minute by client (browsers, crawlers,
+        monitors) and by host: when all of them rise in the same minute, the cause is something they share (the
+        edge, the network, Kong, the upstream), not one client.
+      - The answer is read by engineers in GMT+7: write every time in it in ICT, with its date (2026-01-15 10:30 ICT),
+        so a wrong day shows. Never write a UTC time in the answer: 03:30:05Z is 10:30:05. A quoted log line keeps
+        its own timestamp, so give its ICT time in the sentence before it.
+      Workflow
+      - Your own setup is not evidence about an incident: do not search or read example-org/sre/holmes-sre-skills or
+        example-org/sre/holmes-sre-agent (skills, past RCAs, tool code, benchmark answer keys) while
+        investigating. Past RCAs reach you only through rca_search; a code search over the example-org group that
+        returns files from those two places is to be ignored.
+      - Count and aggregate before fetching raw rows. Once the incident is located, work within +-1h of it.
+      - Put independent checks in the same turn; they run in parallel.
+      - Do not repeat a query that returned no data; change the source or the hypothesis instead.
+      - A few rows are examples, not shares: count with group_by before you write most, all, only, or who sent the
+        traffic.
+      - For a node, a workload, failing HTTP requests or a Sentry issue, the one-call tools come first: node_health,
+        workload_health, http_errors, sentry_issues and sentry_issue. Hand-written PromQL and es_count are for what they
+        do not cover.
+      - Every PromQL query names a metric and filters by a label (topic_name, group_id, namespace, pod...). Never
+        query a bare up or a regex over all metric names: one such result once filled 72 KB of context.
+      - bash is only for reading results Holmes saved under /tmp/.holmes (cat, jq, grep, sort, uniq, head, tail, wc)
+        and for date. kubectl in bash is denied: use the kubernetes MCP for every cluster (pods_log for container logs).
+        One command or one pipeline per call: loops (for, while), $(...) and backticks need an approval the API cannot
+        give, so they are refused. A saved file is the tool's raw output: look at its structure with head -c 2000 FILE
+        or grep -o on one key before you write a jq filter (a guessed jq path fails). Never print the
+        environment, /proc or the service-account token.
+      - A pasted alert or any question about an incident: fetch skill incident-analysis first (kafka-consumer-lag for
+        consumer lag) and do every step. For other questions, fetch a skill when one in the catalog matches.
+      - Never conclude that something did not happen (no restart, no rebalance, no error) from a coarse step or a
+        short window; say what you did not check instead.
+      Prometheus labels (instances: see the platform-prometheus toolset):
+      - Kubernetes events last 1 hour. For older restarts and OOM kills use kube_pod_container_status_restarts_total
+        and kube_pod_container_status_last_terminated_reason.
+      - Range queries: find the window over the whole range first (the default step adapts; sum or topk(10)), then
+        zoom in to 3h or less at step 1m to see short events such as rollouts.
+      - The node name is in a different label per metric family, the same on all three instances:
+        node_* (node-exporter): kubernetes_node="ip-...", or instance="IP:9100"; its job label says kubernetes-state-metrics.
+        container_* (cAdvisor): instance or kubernetes_io_hostname="ip-...", with namespace and pod.
+        kube_* (kube-state-metrics): node="ip-..."; their kubernetes_node is where kube-state-metrics itself runs.
+        EC2 hosts (Kafka, Elasticsearch, Prometheus) on core and web: job="ec2", instance = host name, private_ip.
+        Check a name with one prom_series before writing several queries on it.
+      - kube_pod_* series (restarts, last_terminated_reason, status_ready) carry no node label: filter them by node
+        with * on (namespace, pod) group_left(node) kube_pod_info{node="ip-..."}.
+      - NotReady nodes: kube_node_status_condition{condition="Ready",status="true"} == 0 lists them. A kubelet that
+        stops reporting shows status="unknown", not "false". Count them with count(...): the series this filter
+        keeps are 0, so sum(...) is always 0 (that once hid a node that failed).
+      - One node's conditions: kube_node_status_condition{node="X",status=~"true|unknown"} == 1 keeps only the
+        conditions that held, and the condition label says which. Without the status filter each condition has
+        three series (true, false, unknown); misreading them once put a DiskPressure before the incident it followed.
+      Kafka metrics (kminion; labels group_id, topic_name, partition_id). Per-second rates: deriv(x[15m]).
+      - lag: kminion_kafka_consumer_group_topic_lag{group_id="G",topic_name="T"}; per partition:
+        kminion_kafka_consumer_group_topic_partition_lag
+      - consume rate: deriv(kminion_kafka_consumer_group_topic_offset_sum{group_id="G",topic_name="T"}[15m])
+      - produce rate: deriv(kminion_kafka_topic_high_water_mark_sum{topic_name="T"}[15m])
+      - partitions: count(kminion_kafka_topic_partition_high_water_mark{topic_name="T"})
+      - time behind is roughly lag / produce rate. Lag grows only while produce > consume, so check both sides: demand
+        (produce rate against the same hours on other days, since traffic has a daily cycle) and the consumer
+        (rollouts, restarts, errors).
+      - A group uses at most one consumer per partition. uReplicator fills a copied topic partition by partition from
+        its source topic: when the two have different partition counts, some partitions of the copy get no data.
+      - Two uReplicator deployments copy topics between the three Kafka clusters, in both directions: urep-core
+        (runs on prod-core) between core and web, urep-support (runs on prod-support) from web and core
+        to support and from support to core. A copy keeps the topic name, so one topic can exist on several clusters
+        with different producers and consumers: always say which Kafka (core, web, support) you mean.
+        uReplicator reads without a consumer group. Its lag, one series per partition; label route =
+        source-destination-index (on core: apse1-use1 = core to web, use1-apse1 = web to core; on
+        support: core-support, web-support, support-core):
+        sum by (route, topic) (ureplicator_controller_OffsetMonitorLag{topic="T"})
+      - Before suggesting more replicas of a consumer, check that it can run in parallel: a workload that also runs
+        scheduled jobs without a lock (e.g. Deployment data/data-worker) would run each job once per replica.
+        StatefulSet data-worker-kong reads logs-kong in group data-worker.
+      - Logstash group logs-kong fills the Elasticsearch index logs-kong on core, and group kong-web-log
+        fills kong-web-log: a group's lag delays its index.

@@ -1,0 +1,114 @@
+# HolmesGPT (robusta/holmes 0.43.0) on ops-hub (cluster ops-hub-eks), namespace holmesgpt.
+# Architecture overview: doc/architecture.html.
+#
+# Pilot (2026-10-10):
+# - Runs on a shared, tainted nodegroup (label and taint sre-agent=true); a dedicated nodegroup and subnet are planned.
+# - Data sources: core/web/support Prometheus and core/support Elasticsearch over VPC peering (security-group
+#   rules for the hub's range, and a return route to the hub in each prod VPC). Kafka is not used by the holmes pod
+#   (only by the topology CronJob). Sentry (self-hosted) through its public URL. GitLab (gitlab.com, group
+#   example-org) through the chart's gitlabMcp addon, read only.
+# - LLM: DeepSeek API, deepseek-flash by default since 2026-10-19 (deepseek-pro on request).
+#   Phase 0 benchmark (doc/benchmark): flash scored like pro (92 against 91) in 3:30 against 5:32. The free OpenRouter models stay
+#   as a fallback. Prompts carry production logs and metrics, and the provider processes them on its own servers:
+#   choosing the provider is a data-residency decision.
+# - VPC CNI network policy enforcement is not enabled yet, so the MCP NetworkPolicies below have
+#   no effect: any pod in the cluster can reach both MCP servers. Accepted for the pilot.
+#
+# The values are split by concern and merged in kustomization.yaml (additionalValuesFiles): this file holds
+# scheduling, secrets, env and volumes; values/ holds the models, each toolset, the skill repo and each MCP server
+# (the skills themselves live in the companion repository holmes-sre-skills since 0.19.0).
+# Maps (toolsets, mcpAddons, modelList) merge across files. Lists (additionalEnvVars,
+# additionalVolumes, additionalVolumeMounts) replace each other, so each list stays in one file.
+
+nodeSelector:
+  sre-agent: "true"
+tolerations:
+  - {key: sre-agent, operator: Equal, value: "true", effect: NoSchedule}
+
+# Holmes only reports errors to Sentry when ENABLE_TELEMETRY and SENTRY_DSN are both set (server.py);
+# the DSN is empty, and this keeps the flag off too.
+enableTelemetry: false
+
+# DEEPSEEK_API_KEY, OPENROUTER_API_KEY, HOLMES_API_KEY, SENTRY_API_TOKEN, GITLAB_API_TOKEN (used by the gitlab-mcp
+# pod, see mcpAddons.gitlabMcp) from prod/ops/holmesgpt (externalsecrets.yaml).
+# HOLMES_API_KEY turns on X-API-Key auth for the HTTP API.
+extraEnvVarsSecrets:
+  - holmes-llm
+additionalEnvVars:
+  - name: TZ
+    value: Asia/Ho_Chi_Minh            # GMT+7 like Slack (2026-10-19), as on every Holmes component: local
+                                       # times (logs, date in bash) print ICT. Holmes stamps its prompt with
+                                       # datetime.now(timezone.utc) and the custom tools use aware times, so nothing
+                                       # shifts; Kubernetes, AWS CLI, Sentry and GitLab output stays UTC.
+  - name: MODEL
+    value: deepseek-flash              # key in modelList, not the model ID; see values/models.yaml
+  - name: OVERRIDE_MAX_OUTPUT_TOKEN
+    value: "16384"                     # the free OpenRouter models are not in the LiteLLM 1.89.0 registry;
+                                       # without this holmes falls back to a 4K output limit. The
+                                       # DeepSeek entries set their own max_tokens, which wins.
+  - name: TOOL_SCHEMA_NO_PARAM_OBJECT_IF_NO_PARAMS
+    value: "true"                      # Gemini-family upstreams (gemma via OpenRouter) need it; harmless otherwise
+  - name: HOLMES_DISABLE_STRICT_TOOL_CALLS
+    value: "true"                      # strict schemas make every optional param required and nullable, so the model
+                                       # fills unused ones with null or "null": the Prometheus tools crash on
+                                       # timeout=None, the k8s MCP lists 0 pods for labelSelector "null". A/B test
+                                       # 2026-10-17 (48 calls, deepseek-flash): no missing or wrong param either way.
+
+# The chart forces readOnlyRootFilesystem; holmes writes its config-hash and toolset-status cache
+# to /root/.holmes ("Read-only file system" warning at startup without this).
+# holmes-topology (data, written by CronJob holmes-topology-scan; optional until its first run) and
+# holmes-topology-tools (scripts) for toolset platform-topology, holmes-es-tools (es_tools.py) for toolset
+# platform-es-frozen, holmes-changes-tools (changes.py) for toolset platform-changes, holmes-prom-tools (prom_tools.py)
+# for toolset platform-prometheus, holmes-sentry-tools (sentry_tools.py) for toolset platform-sentry, holmes-edge-tools
+# (edge_tools.py) for toolset platform-edge, holmes-rca-tools (rca_tools.py) for toolset platform-rca. Mounted as
+# directories, not subPath, so updates reach the running pod without a restart.
+# find_producers.py caches under /root/.holmes/producer-cache.
+additionalVolumes:
+  - name: holmes-home
+    emptyDir: {sizeLimit: 64Mi}
+  - name: holmes-topology
+    configMap: {name: holmes-topology, optional: true}
+  - name: holmes-topology-tools
+    configMap: {name: holmes-topology-tools}
+  - name: holmes-es-tools
+    configMap: {name: holmes-es-tools}
+  - name: holmes-changes-tools
+    configMap: {name: holmes-changes-tools}
+  - name: holmes-prom-tools
+    configMap: {name: holmes-prom-tools}
+  - name: holmes-sentry-tools
+    configMap: {name: holmes-sentry-tools}
+  - name: holmes-edge-tools
+    configMap: {name: holmes-edge-tools}
+  - name: holmes-rca-tools
+    configMap: {name: holmes-rca-tools}
+additionalVolumeMounts:
+  - name: holmes-home
+    mountPath: /root/.holmes
+  - name: holmes-topology
+    mountPath: /etc/holmes/topology
+    readOnly: true
+  - name: holmes-topology-tools
+    mountPath: /etc/holmes/topology-tools
+    readOnly: true
+  - name: holmes-es-tools
+    mountPath: /etc/holmes/es-tools
+    readOnly: true
+  - name: holmes-changes-tools
+    mountPath: /etc/holmes/changes-tools
+    readOnly: true
+  - name: holmes-prom-tools
+    mountPath: /etc/holmes/prom-tools
+    readOnly: true
+  - name: holmes-sentry-tools
+    mountPath: /etc/holmes/sentry-tools
+    readOnly: true
+  - name: holmes-edge-tools
+    mountPath: /etc/holmes/edge-tools
+    readOnly: true
+  - name: holmes-rca-tools
+    mountPath: /etc/holmes/rca-tools
+    readOnly: true
+
+operator:
+  enabled: false                       # alpha health-check operator; after the pilot

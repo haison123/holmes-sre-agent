@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.DS_Store
+# pulled by `kustomize build --enable-helm`
+charts/

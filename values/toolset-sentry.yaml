@@ -1,0 +1,108 @@
+# holmesgpt values: toolset sentry (http), self-hosted Sentry. Merged with ../values.yaml through kustomization.yaml (additionalValuesFiles).
+toolsets:
+  # Self-hosted Sentry 21.2.0 (https://sentry.dev.example.com behind Cloudflare, org example). Not the chart's
+  # mcpAddons.sentry: that runs Sentry's current MCP server, which targets current Sentry APIs (traces, spans,
+  # logs, Seer) and has write tools. This built-in
+  # http toolset sends only GET to /api/0/* on that host, whatever the token allows; the tool is
+  # sentry_request, with jq and max_depth parameters (jq runs on {"status_code", "body"}).
+  # SENTRY_API_TOKEN (prod/ops/holmesgpt): a read-only API token with event:read, org:read,
+  # project:read, team:read, member:read and project:releases; replace it with an internal
+  # integration token. Like the other keys it is readable through bash (see bash above).
+  # Every endpoint, parameter and jq filter below was checked against the live instance on 2026-10-13.
+  # A response over 25000 tokens is dropped by Holmes, not truncated.
+  # From the benchmark (doc/benchmark): "top issues" answers ranked wrong when eventsv2 grouped by title, and jq
+  # errors hid HTTP 400/404s (statsPeriod=30d, issue:<numeric id>, an invented /issues/ID/events-stats/, tag
+  # server_name). sentry_issues and sentry_issue below cover the issue lists, counts over time and short-ID lookups,
+  # so these instructions keep only what they do not (tags, events of an issue, other filters).
+  sentry:
+    type: http
+    enabled: true
+    description: "Sentry (self-hosted 21.2) application errors of the platform's apps: issues, counts over time, latest event."
+    config:
+      endpoints:
+        - hosts: ["sentry.dev.example.com"]
+          paths: ["/api/0/*"]
+          methods: ["GET"]
+          auth: {type: bearer, token: "{{ env.SENTRY_API_TOKEN }}"}
+          health_check_url: https://sentry.dev.example.com/api/0/organizations/example/
+      timeout_seconds: 60
+    llm_instructions: |
+      Sentry: https://sentry.dev.example.com, self-hosted Sentry 21.2 (2021 API), organization example. Times are UTC.
+      - sentry_issues and sentry_issue answer the usual questions: use them first. sentry_request is for anything else,
+        with a jq filter that starts with .body and 10 rows or fewer.
+      - dev, stg and prd apps all report here, tagged environment prd, stg or dev. Always filter to prd:
+        environment=prd on issue lists and events-stats, environment:prd inside an eventsv2 query.
+      - Most prd events are log messages sent to Sentry, not exceptions: never filter on event.type:error, it hides most.
+      - Project slugs are usually workload names: most are a Deployment or StatefulSet of the same name on prod-core,
+        in the namespace given by the slug's prefix (shop-api in shop). Some run under other names (a worker split
+        into -consumer and -cronjob-* workloads) or on another cluster: find them with the kubernetes MCP.
+      Endpoints for sentry_request (prefix https://sentry.dev.example.com):
+      - Issue lists: /api/0/organizations/example/issues/?environment=prd&query=is:unresolved&sort=freq&limit=10 with
+        statsPeriod=24h or 14d (anything else is HTTP 400) or start and end; one project: project=NUMERIC_ID
+        (project:SLUG inside query returns nothing). count is the issue's total, not the window's.
+        jq: .body | map({shortId, id, title, count, firstSeen, lastSeen})
+      - Tag breakdown of an issue: /api/0/issues/ID/tags/KEY/?environment=prd with KEY level, environment, release,
+        logger or runtime; other keys such as server_name do not exist. jq: (.body.topValues // [])[:5] | map({value, count})
+      - Events of an issue: /api/0/issues/ID/events/?per_page=5 (without per_page, 100 full events: 8 MB).
+      - /api/0/issues/ID/events-stats/ does not exist (404). In events-stats, one issue is issue:SHORT-ID in query.
+      - A jq error such as "Cannot index string" or "Cannot iterate over null" usually means the request failed. Rerun
+        the same URL with jq {status_code, body: (.body | tostring | .[0:300])} to read the error.
+      A Sentry error is evidence, not the cause: line it up with deploys, restarts and metrics first. Errors that appear
+      only while pods restart are a side effect.
+
+  # Custom toolset: ranking and one issue without jq, prd only, times in ICT (../sentry/sentry_tools.py, ConfigMap
+  # holmes-sentry-tools). The latest-event and tag endpoints take environment=prd; without it the latest event of an
+  # issue can be a stg one. First and last seen and NEW come from prd, not from any environment: an issue can be last
+  # seen in stg weeks after its last prd event. Windows up to the retention (about 30 days) are allowed, so "did this
+  # issue happen before?" gets an answer.
+  # The instructions are Jinja-rendered: never write double braces or brace-percent in them.
+  platform-sentry:
+    description: "Sentry prd issues without jq: the top issues of a window, and one issue's events, releases and latest event."
+    llm_instructions: |
+      Sentry (toolset platform-sentry): sentry_issues ranks the prd issues of a window by events (grouped by issue, with
+      first and last seen on prd, a NEW flag and the busiest hour); sentry_issue gives one issue by short ID: its prd
+      events per hour (per minute for 3 hours or less, per day over 3 days), its prd releases and its latest prd message
+      or exception. Sentry keeps events for about 30 days; an issue's first seen can be older. Times in ICT.
+    tools:
+      - name: sentry_issues
+        description: >-
+          The prd issues with the most events in a window (default the last 24 hours), grouped by issue: short ID,
+          project, events in the window, title, culprit, first and last seen on prd, NEW when it first appeared on prd
+          in the window, and the busiest hour of the top 5. At most 10 issues.
+        parameters:
+          project:
+            type: string
+            required: false
+            description: Project slug (the workload name), e.g. shop-api.
+          start:
+            type: string
+            required: false
+            description: UTC or with +07:00, e.g. 2026-01-15T09:30:00+07:00. Sentry keeps about 30 days of events.
+          end:
+            type: string
+            required: false
+            description: UTC or with +07:00; default now.
+          query:
+            type: string
+            required: false
+            description: More Sentry search terms, e.g. message:*timeout* or level:error.
+        command: python3 /etc/holmes/sentry-tools/sentry_tools.py issues {{ project or "none" }} {{ start or "none" }} {{ end or "none" }} {{ query or "none" }}
+      - name: sentry_issue
+        description: >-
+          One Sentry issue by short ID: title, culprit, level, status, first and last seen on prd, prd events per hour in
+          the window (per minute for 3 hours or less, per day over 3 days: a month shows whether it happened before),
+          the prd releases its events came from, and its latest prd event's message or exception with the in-app frames
+          (no breadcrumbs).
+        parameters:
+          issue:
+            type: string
+            description: Short ID, e.g. SHOP-API-4G.
+          start:
+            type: string
+            required: false
+            description: UTC or with +07:00; default 24 hours before end.
+          end:
+            type: string
+            required: false
+            description: UTC or with +07:00; default now.
+        command: python3 /etc/holmes/sentry-tools/sentry_tools.py issue {{ issue }} {{ start or "none" }} {{ end or "none" }}

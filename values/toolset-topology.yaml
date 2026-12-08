@@ -1,0 +1,47 @@
+# holmesgpt values: toolset platform-topology, prd Kafka consumers, producers and uReplicator copies
+# (code: ../topology/). Merged with ../values.yaml through kustomization.yaml (additionalValuesFiles).
+toolsets:
+  # Kafka topology (topology/): consumers from a scan of the brokers at 00:00 and 12:00 ICT, producers looked up
+  # in GitLab on demand (GITLAB_API_TOKEN from holmes-llm). The scripts print a few lines, never whole files.
+  # Kafka clusters, uReplicators and the GitLab layout (group, GitOps and infra repos, repos to skip, deploy dir,
+  # image tag to git tag): topology/sources.json.
+  platform-topology:
+    description: "Who consumes and who produces a prd Kafka topic, and what uReplicator copies between the Kafka clusters."
+    llm_instructions: |
+      Kafka topology tools (toolset platform-topology). ConfigMaps cannot be read, so use them:
+      - topology_lookup: the consumer groups of a topic and their workloads, what a group or a workload reads, and
+        the uReplicator routes of a topic, with messages per day and whether a copied topic also has producers on
+        the destination. Takes several names separated by commas. From a scan of the brokers at 00:00 and 12:00
+        ICT; the first line gives the scan time.
+      - service_kafka_topics: what one service reads and writes, with the readers of each topic on every Kafka.
+        Use it first for questions about a service's flow or inputs and outputs (skill kafka-service-flow).
+      - find_topic_producers: the services that write a topic, found in GitLab and checked against what runs, plus
+        uReplicator copies. Slow (up to 3 minutes the first time, then cached per scan): call it only when the
+        producer matters, for example when the produce rate changed or messages are wrong or missing.
+      - The cluster of a service and the Kafka of a topic that these tools print are facts from the scan and the
+        config: report them as given, and never infer a uReplicator direction they do not show.
+    tools:
+      - name: topology_lookup
+        description: >-
+          Consumers of a Kafka topic (consumer group and its workloads), the topics a consumer group or a workload
+          reads, and the uReplicator copies of a topic between Kafka core (prod-core), web (prod-web)
+          and support (prod-support), with messages per day. From a scan of the brokers at 00:00 and 12:00 ICT. Fast.
+          name: a topic, a consumer group, or a workload (name or namespace/name); up to 6 names separated by
+          commas in one call. kafka: core, web, support, or all.
+        command: python3 /etc/holmes/topology-tools/topology_lookup.py {{ name }} {{ kafka or "all" }}
+      - name: service_kafka_topics
+        description: >-
+          The Kafka topics one service (workload) reads and writes: its consumer groups from the topology scan,
+          and the topic settings of its prd config that its code passes to a produce call, at the version that
+          runs. For each topic: messages per day, uReplicator copies and the consumer groups that read it on each
+          Kafka, which is the next hop of the flow. Use it first for a service's flow, inputs or outputs. Up to 1
+          minute the first time, then cached. workload: name, namespace/name or cluster:namespace/name.
+          kafka: core, web, support, or all (the Kafka of the workload's cluster).
+        command: python3 /etc/holmes/topology-tools/service_topics.py {{ workload }} {{ kafka or "all" }}
+      - name: find_topic_producers
+        description: >-
+          Services that write a Kafka topic, found in GitLab (app and GitOps repos) and checked against the
+          version that runs, plus uReplicator copies into each Kafka. Slow: up to 3 minutes the first time, then
+          cached until the next scan. Call it only when the producer matters (produce rate changed, wrong or missing
+          messages). topic: the exact topic name. kafka: core, web, support, or all.
+        command: python3 /etc/holmes/topology-tools/find_producers.py {{ topic }} {{ kafka or "all" }}

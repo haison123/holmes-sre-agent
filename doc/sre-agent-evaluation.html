@@ -1,0 +1,1072 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>HolmesGPT, AWS DevOps Agent or Deep Agents?</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: sticky table-of-contents rail + a 68ch reading column; figures and tables open out to the full 1040px column */
+:root {
+  --paper: #f3f6f7;
+  --surface: #ffffff;
+  --ink: #15202a;
+  --muted: #56636f;
+  --rule: #d3dbe0;
+  --code-bg: #e6ecef;
+  --accent: #0a6c86;        /* recommended path: HolmesGPT */
+  --accent-soft: #d9ecf1;
+  --accent-tint: #eef6f8;
+  --signal: #b4470f;        /* gaps, blocked paths, risk */
+  --good: #2a7748; --good-soft: #dcefe2;
+  --warn: #8d6110; --warn-soft: #f3e9cf;
+  --bad: #ab2530;  --bad-soft: #f6dcde;
+  --font-display: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-body: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0f151a; --surface: #161e25; --ink: #e2e8ec; --muted: #97a4ae;
+    --rule: #2a3640; --code-bg: #1f2a33;
+    --accent: #5cbad5; --accent-soft: #143440; --accent-tint: #132630;
+    --signal: #f08c55;
+    --good: #6cc48f; --good-soft: #163221; --warn: #e2b55c; --warn-soft: #33290f;
+    --bad: #f27d84; --bad-soft: #3b191c;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #0f151a; --surface: #161e25; --ink: #e2e8ec; --muted: #97a4ae;
+  --rule: #2a3640; --code-bg: #1f2a33;
+  --accent: #5cbad5; --accent-soft: #143440; --accent-tint: #132630;
+  --signal: #f08c55;
+  --good: #6cc48f; --good-soft: #163221; --warn: #e2b55c; --warn-soft: #33290f;
+  --bad: #f27d84; --bad-soft: #3b191c;
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 17px;
+  line-height: 1.65;
+  padding-inline: 20px;
+}
+a { color: var(--accent); text-underline-offset: 2px; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+p { margin: 0; }
+code {
+  font-family: var(--font-mono); font-size: .84em;
+  background: var(--code-bg); padding: .08em .35em; border-radius: 3px;
+  overflow-wrap: break-word;
+}
+strong { font-weight: 600; }
+
+.shell {
+  max-width: 1300px; margin-inline: auto;
+  padding-block: 48px 96px;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px;
+}
+@media (min-width: 1180px) {
+  .shell { grid-template-columns: 200px minmax(0, 1fr); column-gap: 56px; }
+  .masthead { grid-column: 2; }
+  .toc { grid-column: 1; grid-row: 1 / span 2; position: sticky; top: calc(env(safe-area-inset-top, 0px) + 28px); align-self: start; }
+  .doc { grid-column: 2; }
+}
+
+/* masthead */
+.masthead { max-width: 1040px; }
+.eyebrow {
+  font-family: var(--font-mono); font-size: 12.5px; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--accent); margin: 0 0 14px;
+}
+h1 {
+  font-family: var(--font-display); font-weight: 700;
+  font-size: clamp(30px, 4.2vw, 46px); line-height: 1.12; letter-spacing: -.015em;
+  margin: 0; text-wrap: balance;
+}
+.lead { font-size: 19px; line-height: 1.6; max-width: 64ch; margin-top: 18px; }
+.meta {
+  font-family: var(--font-mono); font-size: 12.5px; color: var(--muted);
+  margin-top: 18px; display: flex; flex-wrap: wrap; gap: 6px 18px;
+}
+
+/* toc */
+.toc { font-family: var(--font-display); font-size: 14px; line-height: 1.4; }
+.toc-h {
+  font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--muted); margin: 0 0 12px;
+}
+.toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.toc a { color: var(--ink); text-decoration: none; display: flex; gap: 10px; }
+.toc a:hover { color: var(--accent); }
+.toc .n { font-family: var(--font-mono); font-size: 12px; color: var(--muted); min-width: 20px; padding-top: 1px; }
+@media (max-width: 1179px) {
+  .toc { border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); padding: 16px 18px; }
+  .toc ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 24px; }
+}
+
+/* document flow */
+.doc { display: flex; flex-direction: column; gap: 64px; min-width: 0; max-width: 1040px; }
+section { display: flex; flex-direction: column; gap: 18px; scroll-margin-top: 24px; }
+h2 {
+  font-family: var(--font-display); font-size: 26px; line-height: 1.25; font-weight: 700;
+  letter-spacing: -.01em; margin: 0; text-wrap: balance;
+  display: flex; gap: 14px; align-items: baseline;
+}
+h2 .num { font-family: var(--font-mono); font-size: 14px; font-weight: 500; color: var(--accent); letter-spacing: .04em; }
+h3 { font-family: var(--font-display); font-size: 17px; font-weight: 600; line-height: 1.35; margin: 0; }
+.prose { max-width: 68ch; display: flex; flex-direction: column; gap: 14px; }
+.prose ul, .prose ol, ul.plain { margin: 0; padding-left: 1.25em; display: flex; flex-direction: column; gap: 8px; }
+
+/* verdict */
+.verdict { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; }
+.option {
+  background: var(--surface); border: 1px solid var(--rule); border-radius: 6px;
+  padding: 20px; display: flex; flex-direction: column; gap: 10px;
+}
+.option.pick { border: 2px solid var(--accent); padding: 19px; }
+.option h3 { font-size: 19px; }
+.option p { font-size: 15.5px; line-height: 1.55; }
+.tag {
+  align-self: flex-start; font-family: var(--font-display); font-size: 11.5px; font-weight: 600;
+  letter-spacing: .05em; text-transform: uppercase; padding: 5px 9px; border-radius: 999px;
+  background: var(--code-bg); color: var(--muted);
+}
+.tag.pick { background: var(--accent); color: var(--paper); }
+.tag.try { background: var(--accent-soft); color: var(--accent); }
+
+.findings {
+  background: var(--surface); border: 1px solid var(--rule); border-radius: 6px;
+  padding: 20px 22px; display: flex; flex-direction: column; gap: 12px;
+}
+.label {
+  font-family: var(--font-display); font-size: 12px; font-weight: 600; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--signal); margin: 0;
+}
+.findings ul { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 10px; font-size: 16px; max-width: 80ch; }
+
+/* tables */
+.table-wrap { overflow-x: auto; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); }
+table {
+  border-collapse: collapse; width: 100%; min-width: 660px;
+  font-family: var(--font-display); font-size: 14.5px; line-height: 1.5;
+}
+th, td { text-align: left; vertical-align: top; padding: 11px 14px; border-bottom: 1px solid var(--rule); }
+tbody tr:last-child td { border-bottom: 0; }
+thead th {
+  font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
+  color: var(--muted); background: var(--paper);
+}
+thead th.pick { color: var(--accent); }
+td.pick { background: var(--accent-tint); }
+tbody th { font-weight: 600; }
+.chip {
+  display: inline-block; font-size: 12px; font-weight: 600; line-height: 1;
+  padding: 5px 8px; border-radius: 999px; white-space: nowrap;
+}
+.chip.good { color: var(--good); background: var(--good-soft); }
+.chip.warn { color: var(--warn); background: var(--warn-soft); }
+.chip.bad { color: var(--bad); background: var(--bad-soft); }
+td .note, th .note { display: block; color: var(--muted); font-size: 13.5px; margin-top: 5px; }
+th .note { font-weight: 400; font-family: var(--font-mono); font-size: 12.5px; }
+.date { font-family: var(--font-mono); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* figures */
+figure {
+  margin: 0; background: var(--surface); border: 1px solid var(--rule); border-radius: 6px;
+  padding: 20px 20px 16px; color: var(--ink); display: flex; flex-direction: column; gap: 14px;
+}
+.fig-scroll { overflow-x: auto; }
+figcaption { font-family: var(--font-display); font-size: 14px; line-height: 1.55; color: var(--muted); max-width: 82ch; }
+
+.dg { display: block; width: 100%; height: auto; min-width: 760px; }
+.dg text { fill: currentColor; font-family: var(--font-display); font-size: 13px; }
+.dg .sm { font-size: 12px; }
+.dg .b { font-weight: 600; }
+.dg .mu { fill: var(--muted); }
+.dg .mono { font-family: var(--font-mono); font-size: 11.5px; fill: var(--muted); }
+.dg .ac { fill: var(--accent); }
+.dg .sig { fill: var(--signal); }
+.dg .inv { fill: var(--paper); font-weight: 600; }
+.dg .box { fill: var(--paper); stroke: var(--muted); stroke-width: 1; }
+.dg .box-ac { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.6; }
+.dg .zone { fill: none; stroke: var(--muted); stroke-width: 1; stroke-dasharray: 6 5; }
+.dg .edge { fill: none; stroke: var(--ink); stroke-width: 1.3; }
+.dg .edge-ac { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+.dg .edge-sig { fill: none; stroke: var(--signal); stroke-width: 1.4; stroke-dasharray: 5 4; }
+.dg .ah { fill: var(--ink); }
+.dg .ah-ac { fill: var(--accent); }
+.dg .ah-sig { fill: var(--signal); }
+.dg .grid { stroke: var(--rule); stroke-width: 1; }
+.dg .bar-n { fill: var(--muted); }
+.dg .bar-ac { fill: var(--accent); }
+.dg .bar-opt { fill: none; stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.dg .ms { fill: var(--accent); }
+.dg .ms-line { stroke: var(--accent); stroke-width: 1.2; stroke-dasharray: 3 3; }
+.dg .mid { stroke: var(--ink); stroke-width: 2; }
+.dg .xmark { fill: var(--surface); stroke: var(--signal); stroke-width: 1.4; }
+.dg .ok { fill: var(--good); }
+.dg .box-warn { fill: none; stroke: var(--signal); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.dg .box-dash { fill: var(--paper); stroke: var(--muted); stroke-width: 1; stroke-dasharray: 5 4; }
+
+/* phases */
+.phases { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 28px 32px; }
+.phase { border-top: 2px solid var(--accent); padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+.phase.prep { border-top-color: var(--muted); }
+.phase.opt { border-top: 2px dashed var(--muted); }
+.phase-when { font-family: var(--font-mono); font-size: 12.5px; color: var(--muted); letter-spacing: .03em; }
+.phase ul { margin: 0; padding-left: 1.15em; display: flex; flex-direction: column; gap: 7px; font-size: 15.5px; line-height: 1.55; }
+
+/* questions */
+ol.ask { margin: 0; padding: 0; list-style: none; counter-reset: q; display: flex; flex-direction: column; gap: 14px; max-width: 72ch; }
+ol.ask li { counter-increment: q; display: grid; grid-template-columns: 34px 1fr; gap: 4px 12px; }
+ol.ask li::before {
+  content: counter(q); grid-row: 1 / span 2;
+  font-family: var(--font-mono); font-size: 13px; color: var(--accent);
+  border: 1px solid var(--accent); border-radius: 50%;
+  width: 28px; height: 28px; display: grid; place-items: center; margin-top: 1px;
+}
+ol.ask .why { color: var(--muted); font-size: 15.5px; }
+
+.sources { font-family: var(--font-display); font-size: 14px; line-height: 1.5; columns: 2 300px; column-gap: 32px; margin: 0; padding-left: 1.1em; }
+.sources li { break-inside: avoid; margin-bottom: 6px; }
+footer.end { font-family: var(--font-mono); font-size: 12.5px; color: var(--muted); border-top: 1px solid var(--rule); padding-top: 16px; }
+
+@media print {
+  body { background: #fff; padding-inline: 0; }
+  .toc { display: none; }
+  .shell { display: block; padding-block: 0; }
+  .doc { gap: 36px; }
+  figure, .table-wrap, .option { break-inside: avoid; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+
+  <header class="masthead">
+    <p class="eyebrow">Tool evaluation · Oct 9, 2026 · deployment notes Oct 19, 2026</p>
+    <h1>HolmesGPT, AWS DevOps Agent or Deep Agents?</h1>
+    <p class="lead">Choosing an SRE agent to spot risks early and help investigate when an alert fires, on a mid-sized platform running on AWS. Most telemetry here is self-hosted inside the VPCs, and that is the deciding factor.</p>
+    <div class="meta">
+      <span>1 AWS account</span>
+      <span>11 EKS clusters</span>
+      <span>3 regions</span>
+    </div>
+  </header>
+
+  <nav class="toc" aria-label="Contents">
+    <p class="toc-h">Contents</p>
+    <ol>
+      <li><a href="#verdict"><span class="n">··</span>Verdict</a></li>
+      <li><a href="#data"><span class="n">01</span>Where the data lives</a></li>
+      <li><a href="#data-paths"><span class="n">02</span>Paths to the data</a></li>
+      <li><a href="#comparison"><span class="n">03</span>Detailed comparison</a></li>
+      <li><a href="#cost"><span class="n">04</span>Cost</a></li>
+      <li><a href="#build"><span class="n">05</span>Why not build yet</a></li>
+      <li><a href="#architecture"><span class="n">06</span>Proposed architecture</a></li>
+      <li><a href="#roadmap"><span class="n">07</span>Roadmap</a></li>
+      <li><a href="#early-detection"><span class="n">08</span>Early detection</a></li>
+      <li><a href="#risks"><span class="n">09</span>Risks</a></li>
+      <li><a href="#decisions"><span class="n">10</span>Open decisions</a></li>
+      <li><a href="#sources"><span class="n">··</span>Sources</a></li>
+    </ol>
+  </nav>
+
+  <main class="doc">
+
+    <section id="verdict" aria-labelledby="h-verdict">
+      <h2 id="h-verdict">Verdict</h2>
+      <div class="verdict">
+        <article class="option pick">
+          <span class="tag pick">Pick as the core</span>
+          <h3>HolmesGPT</h3>
+          <p>Runs on the ops-hub cluster and reads Prometheus, Elasticsearch and Kafka in the prod VPCs directly over peering. Open source, a CNCF Sandbox project, works with the LLM of your choice.</p>
+        </article>
+        <article class="option">
+          <span class="tag try">Trial in parallel, optional</span>
+          <h3>AWS DevOps Agent</h3>
+          <p>No operational effort, strong on CloudWatch, EKS and GitLab, but weak with self-hosted data. A 2-month free trial allows a comparison on real incidents.</p>
+        </article>
+        <article class="option">
+          <span class="tag">Not now</span>
+          <h3>LangChain Deep Agents</h3>
+          <p>Building our own takes 1–3 months for a 2-person team. Only worth considering when we need an agent that acts on its own behind an approval step.</p>
+        </article>
+      </div>
+      <div class="findings">
+        <p class="label">After a 10-day pilot (Oct 19, 2026)</p>
+        <p>The evaluation of Oct 9 below is kept as it was. Where the actual deployment differs from the proposal:</p>
+        <ul>
+          <li><strong>Running:</strong> one HolmesGPT release on ops-hub, reading prod-core, prod-web and prod-support. The prod-data cluster is not connected yet.</li>
+          <li><strong>Read access to prod clusters:</strong> EKS access entries and 15-minute tokens signed by <code>aws-iam-authenticator</code> with the pod's IAM role, not long-lived ServiceAccount tokens (question 3 in section 10).</li>
+          <li><strong>LLM:</strong> the DeepSeek API, not Bedrock (question 1 in section 10, decided Oct 12). Some providers do not serve the region the hub reaches the internet from, which narrowed the choice.</li>
+          <li><strong>Kafka:</strong> Holmes does not read Kafka directly. Metrics come from Prometheus; a CronJob scans consumer groups twice a day.</li>
+          <li><strong>Sources added beyond the proposal:</strong> Sentry (GET only) and GitLab (read-only MCP), to trace from a rollout to the commit and the code.</li>
+          <li><strong>Alerts:</strong> the Slack bot currently answers only when @mentioned in a thread; it does not pick up new alerts on its own yet.</li>
+          <li><strong>AWS DevOps Agent:</strong> not tried yet.</li>
+        </ul>
+        <p>Architecture, features and the history of each version: <a href="architecture.html">architecture.html</a> and the repository <code>README.md</code>.</p>
+      </div>
+    </section>
+
+    <section id="data" aria-labelledby="h-data">
+      <h2 id="h-data"><span class="num">01</span>Where the investigation data lives</h2>
+      <div class="prose">
+        <p>The yardstick is the incidents investigated over the month before the evaluation. The last column shows whether the data needed sits in an AWS-native service.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th scope="col">Incident</th><th scope="col">Data needed</th><th scope="col">AWS-native?</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">uReplicator lag, missing partitions</th><td>urep metrics in Prometheus, controller logs in ES, US Kafka</td><td><span class="chip bad">No</span></td></tr>
+            <tr><th scope="row">shop-analytics-kong-worker at its ceiling</th><td>kminion, CloudWatch ElastiCache, reading the code</td><td><span class="chip warn">Partly</span></td></tr>
+            <tr><th scope="row">shop-ad-worker hang</th><td>Container metrics, Kafka consumer group</td><td><span class="chip bad">No</span></td></tr>
+            <tr><th scope="row">prod-web node disks full from <code>kong.log</code></th><td>Node filesystem, Evicted pods, fluent-bit</td><td><span class="chip warn">Partly</span></td></tr>
+            <tr><th scope="row">Rancher node out of RAM</th><td>Kubernetes, CloudWatch EC2, EKS audit</td><td><span class="chip good">Yes</span></td></tr>
+            <tr><th scope="row">prod-core spot churn</th><td>ASG scaling activities</td><td><span class="chip good">Yes</span></td></tr>
+            <tr><th scope="row">prod Kafka capacity</th><td>node_exporter, CloudWatch CPU credits</td><td><span class="chip warn">Partly</span></td></tr>
+            <tr><th scope="row">ai-auth slowness</th><td>Cloudflare analytics</td><td><span class="chip bad">No</span><span class="note">No tool can read it</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="prose">
+        <p>Most of the data sits in Prometheus over plain HTTP without TLS, in Elasticsearch 7.10 without auth whose older indices are frozen, and in Kafka plus kminion on EC2. This is AWS DevOps Agent's weakest point and the strongest point of an agent running inside the VPC.</p>
+      </div>
+    </section>
+
+    <section id="data-paths" aria-labelledby="h-data-paths">
+      <h2 id="h-data-paths"><span class="num">02</span>Two ways an agent reaches the data</h2>
+      <figure>
+        <div class="fig-scroll">
+          <svg class="dg" viewBox="0 0 1040 470" role="img" aria-label="Comparison of the paths to the data. AWS DevOps Agent, outside the VPC, has to go through VPC Lattice and Grafana to read Prometheus and Elasticsearch, and has no path yet to Kafka and uReplicator. HolmesGPT, inside the VPC, calls all four sources directly; only the LLM call leaves the network.">
+            <defs>
+              <marker id="d2a" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+              <marker id="d2b" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah-ac"/></marker>
+            </defs>
+
+            <!-- Panel A: AWS DevOps Agent -->
+            <g>
+              <text x="15" y="24" class="b">AWS DevOps Agent</text>
+              <text x="15" y="44" class="sm mu">Managed service, outside the VPC</text>
+
+              <rect x="150" y="62" width="200" height="46" rx="5" class="box"/>
+              <text x="250" y="82" text-anchor="middle" class="b">Agent Space</text>
+              <text x="250" y="99" text-anchor="middle" class="mono">a supported region</text>
+
+              <rect x="110" y="150" width="120" height="40" rx="4" class="box"/>
+              <text x="170" y="175" text-anchor="middle" class="sm">CloudWatch</text>
+              <rect x="240" y="150" width="120" height="40" rx="4" class="box"/>
+              <text x="300" y="175" text-anchor="middle" class="sm">EKS API</text>
+              <rect x="370" y="150" width="120" height="40" rx="4" class="box"/>
+              <text x="430" y="166" text-anchor="middle" class="sm">EC2 · ASG</text>
+              <text x="430" y="182" text-anchor="middle" class="sm">ElastiCache</text>
+
+              <line x1="215" y1="108" x2="176" y2="146" class="edge" marker-end="url(#d2a)"/>
+              <line x1="250" y1="108" x2="294" y2="146" class="edge" marker-end="url(#d2a)"/>
+              <line x1="300" y1="108" x2="420" y2="146" class="edge" marker-end="url(#d2a)"/>
+              <text x="118" y="132" class="sm mu">IAM role</text>
+
+              <path d="M150 85H60V258" class="edge" marker-end="url(#d2a)"/>
+              <text x="68" y="212" class="sm mu">private connection</text>
+              <text x="68" y="227" class="sm mu">HTTPS, TLS ≥ 1.2</text>
+
+              <rect x="8" y="238" width="484" height="214" rx="8" class="zone"/>
+              <text x="482" y="256" text-anchor="end" class="mono">VPC prod · 10.20.0.0/16</text>
+
+              <rect x="20" y="262" width="140" height="44" rx="4" class="box"/>
+              <text x="90" y="281" text-anchor="middle" class="sm b">Lattice gateway</text>
+              <text x="90" y="297" text-anchor="middle" class="sm mu">ENI in the VPC</text>
+              <line x1="90" y1="306" x2="90" y2="327" class="edge" marker-end="url(#d2a)"/>
+              <rect x="20" y="330" width="140" height="44" rx="4" class="box"/>
+              <text x="90" y="349" text-anchor="middle" class="sm b">Grafana</text>
+              <text x="90" y="365" text-anchor="middle" class="sm mu">NLB · TLS 443</text>
+
+              <rect x="300" y="268" width="185" height="36" rx="4" class="box"/>
+              <text x="392" y="291" text-anchor="middle" class="sm">Prometheus :9090 · HTTP</text>
+              <rect x="300" y="314" width="185" height="36" rx="4" class="box"/>
+              <text x="392" y="337" text-anchor="middle" class="sm">ES 7.10 · index frozen</text>
+              <rect x="300" y="360" width="185" height="36" rx="4" class="box"/>
+              <text x="392" y="383" text-anchor="middle" class="sm">Kafka · kminion</text>
+              <rect x="300" y="406" width="185" height="36" rx="4" class="box"/>
+              <text x="392" y="429" text-anchor="middle" class="sm">uReplicator controller</text>
+
+              <line x1="160" y1="344" x2="296" y2="288" class="edge" marker-end="url(#d2a)"/>
+              <line x1="160" y1="354" x2="296" y2="333" class="edge" marker-end="url(#d2a)"/>
+              <text x="205" y="298" text-anchor="middle" class="sm mu">datasource</text>
+
+              <text x="288" y="404" text-anchor="end" class="sm sig">✕ no path yet</text>
+              <text x="288" y="420" text-anchor="end" class="sm sig">needs a self-hosted MCP</text>
+            </g>
+
+            <!-- Panel B: HolmesGPT -->
+            <g transform="translate(540 0)">
+              <text x="15" y="24" class="b ac">HolmesGPT</text>
+              <text x="15" y="44" class="sm mu">Self-hosted, on the internal network</text>
+
+              <rect x="150" y="62" width="200" height="46" rx="5" class="box"/>
+              <text x="250" y="82" text-anchor="middle" class="b">LLM API</text>
+              <text x="250" y="99" text-anchor="middle" class="mono">LiteLLM → Claude / Gemini</text>
+
+              <rect x="110" y="150" width="120" height="40" rx="4" class="box"/>
+              <text x="170" y="175" text-anchor="middle" class="sm">CloudWatch</text>
+              <rect x="240" y="150" width="120" height="40" rx="4" class="box"/>
+              <text x="300" y="175" text-anchor="middle" class="sm">EKS API</text>
+              <rect x="370" y="150" width="120" height="40" rx="4" class="box"/>
+              <text x="430" y="166" text-anchor="middle" class="sm">EC2 · ASG</text>
+              <text x="430" y="182" text-anchor="middle" class="sm">ElastiCache</text>
+
+              <path d="M60 262V85H146" class="edge-ac" marker-end="url(#d2b)"/>
+              <text x="68" y="212" class="sm mu">prompt +</text>
+              <text x="68" y="227" class="sm mu">tool results</text>
+
+              <path d="M165 262V193" class="edge-ac" marker-end="url(#d2b)"/>
+              <text x="173" y="214" class="sm mu">Pod Identity</text>
+              <text x="173" y="229" class="sm mu">read-only</text>
+
+              <rect x="8" y="238" width="484" height="214" rx="8" class="zone"/>
+              <text x="482" y="256" text-anchor="end" class="mono">ops-hub ↔ VPC prod · peering</text>
+
+              <rect x="20" y="262" width="160" height="112" rx="5" class="box-ac"/>
+              <text x="100" y="290" text-anchor="middle" class="b ac">HolmesGPT</text>
+              <text x="100" y="309" text-anchor="middle" class="mono">ops-hub</text>
+              <text x="100" y="333" text-anchor="middle" class="sm">runbook + custom tool</text>
+              <text x="100" y="353" text-anchor="middle" class="sm mu">read-only RBAC</text>
+
+              <rect x="300" y="268" width="185" height="36" rx="4" class="box"/>
+              <text x="392" y="291" text-anchor="middle" class="sm">Prometheus :9090 · HTTP</text>
+              <rect x="300" y="314" width="185" height="36" rx="4" class="box"/>
+              <text x="392" y="337" text-anchor="middle" class="sm">ES 7.10 · incl. frozen</text>
+              <rect x="300" y="360" width="185" height="36" rx="4" class="box"/>
+              <text x="392" y="383" text-anchor="middle" class="sm">Kafka · kminion</text>
+              <rect x="300" y="406" width="185" height="36" rx="4" class="box"/>
+              <text x="392" y="429" text-anchor="middle" class="sm">uReplicator controller</text>
+
+              <line x1="180" y1="284" x2="296" y2="286" class="edge-ac" marker-end="url(#d2b)"/>
+              <line x1="180" y1="306" x2="296" y2="332" class="edge-ac" marker-end="url(#d2b)"/>
+              <line x1="180" y1="330" x2="296" y2="378" class="edge-ac" marker-end="url(#d2b)"/>
+              <line x1="180" y1="352" x2="296" y2="423" class="edge-ac" marker-end="url(#d2b)"/>
+              <text x="238" y="276" text-anchor="middle" class="sm mu">direct calls</text>
+            </g>
+          </svg>
+        </div>
+        <figcaption>Left: the agent runs outside the VPC. Reading Prometheus and ES needs a path through VPC Lattice and Grafana; Kafka and uReplicator have no path yet. Right: the tool runs on the internal network (ops-hub, peered with the prod VPCs) and calls the data sources directly; only the LLM call (prompt and tool results) leaves the network.</figcaption>
+      </figure>
+      <div class="prose">
+        <ul>
+          <li><strong>No Agent Space in the home region.</strong> It can be created in another supported region, and the agent still scans every region in the account.</li>
+          <li><strong>One account holds both prod and dev</strong>, so AWS DevOps Agent cannot separate environments by account. The dev-core cluster, shut down every evening, will create noise unless filtered.</li>
+          <li><strong>Older ES indices need <code>?ignore_throttled=false</code>.</strong> Through Grafana or MCP, logs older than 2 days are most likely invisible (not verified). With HolmesGPT it only takes a custom tool.</li>
+          <li><strong>A private connection needs HTTPS, TLS ≥ 1.2.</strong> Names in a private zone such as <code>int.example.com</code> still work if DNS resolution is set to <em>In VPC</em>. Grafana's TLS 443 NLB is the easiest entry point, but its security group must allow the resource gateway's subnet.</li>
+        </ul>
+      </div>
+
+      <div class="prose">
+        <h3 id="mcp">Can AWS DevOps Agent connect to Kafka and Elasticsearch directly?</h3>
+        <p>No. The built-in integrations are only CloudWatch, S3, Datadog, Grafana, New Relic, Splunk and Dynatrace. The user guide states that every other source, Prometheus included, goes through a webhook or an MCP server you provide. Still, not every source needs custom code.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th scope="col">Source</th><th scope="col">How to connect it to AWS DevOps Agent</th><th scope="col">Effort</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Prometheus<span class="note">monitoring.int:9090</span></th>
+              <td>Through the Grafana integration. AWS hosts the Grafana MCP server; you only need Grafana's HTTPS URL and a service account token with the Viewer role. This integration has read tools only.</td>
+              <td><span class="chip good">No code</span></td></tr>
+            <tr><th scope="row">Elasticsearch 7.10</th>
+              <td>If ES is already a Grafana datasource, read it through Grafana, but frozen indices are most likely invisible. Reading it directly needs an MCP server. Elastic's official one supports only 8.x/9.x and is deprecated; for 7.10 there are only third-party servers or your own.</td>
+              <td><span class="chip warn">Grafana or self-built</span></td></tr>
+            <tr><th scope="row">Kafka: lag, partition</th>
+              <td>kminion metrics are already in Prometheus, so they can be read through Grafana. To query the brokers directly (describe group, lag per partition), self-host an open-source MCP server such as <code>mcp-confluent</code>. It also has write tools, so allowlist only the read tools; check that it supports Streamable HTTP.</td>
+              <td><span class="chip warn">Self-host an existing MCP</span></td></tr>
+            <tr><th scope="row">uReplicator controller</th>
+              <td>No MCP exists. A few tools calling <code>/validation/srcKafka</code> and <code>/topics</code> have to be written.</td>
+              <td><span class="chip bad">Custom code</span></td></tr>
+            <tr><th scope="row">Kubernetes, CloudWatch, ASG</th>
+              <td>Built in: EKS access entries and the Agent Space's IAM role.</td>
+              <td><span class="chip good">No code</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="prose">
+        <p>Requirements for any self-hosted MCP server:</p>
+        <ul>
+          <li>Only the Streamable HTTP transport is supported.</li>
+          <li>Auth is OAuth 2.0 (client credentials or 3LO), an API key/token, or a secret header you name. SigV4 does not work with a private connection.</li>
+          <li>A server inside the VPC must be exposed through a private connection (VPC Lattice) and serve HTTPS with TLS ≥ 1.2. For a certificate from a private CA, paste the PEM chain when creating the connection.</li>
+          <li>Allowlist read tools only. At most 500 MCP tools per Agent Space, tool names up to 64 characters. MCP servers are registered at the account level.</li>
+        </ul>
+        <p>In practice you would have to build a small MCP server in the prod VPC with about 10 read tools for ES, Kafka and uReplicator. With HolmesGPT this is exactly the custom toolset written in YAML. The difference is that with AWS you also need VPC Lattice, TLS and auth.</p>
+      </div>
+    </section>
+
+    <section id="comparison" aria-labelledby="h-comparison">
+      <h2 id="h-comparison"><span class="num">03</span>Comparison on the current infrastructure</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th scope="col">Criterion</th><th scope="col">AWS DevOps Agent</th><th scope="col" class="pick">HolmesGPT</th><th scope="col">Deep Agents</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Reading self-hosted Prometheus, ES, Kafka</th>
+              <td><span class="chip bad">Weak</span><span class="note">Prometheus through the AWS-hosted Grafana MCP. ES directly, Kafka and uReplicator need a self-built MCP server, via VPC Lattice, HTTPS TLS 1.2</span></td>
+              <td class="pick"><span class="chip good">Good</span><span class="note">Built-in prometheus, elasticsearch and kafka toolsets; more tools in YAML</span></td>
+              <td><span class="chip good">Good</span><span class="note">Write everything yourself</span></td></tr>
+            <tr><th scope="row">CloudWatch, ASG, ElastiCache, EKS audit</th>
+              <td><span class="chip good">Very good</span><span class="note">Built in</span></td>
+              <td class="pick"><span class="chip warn">Fair</span><span class="note">Through AWS MCP or the CLI</span></td>
+              <td><span class="chip warn">Fair</span></td></tr>
+            <tr><th scope="row">11 private EKS clusters, 3 regions</th>
+              <td><span class="chip good">Good</span><span class="note">Read-only access entries; the docs say private clusters are supported</span></td>
+              <td class="pick"><span class="chip warn">Fair</span><span class="note">Needs a network path to each endpoint and a kubeconfig per cluster</span></td>
+              <td><span class="chip warn">Fair</span><span class="note">Same as HolmesGPT</span></td></tr>
+            <tr><th scope="row">Receiving alerts from Alertmanager</th>
+              <td><span class="chip warn">Needs a relay</span><span class="note">Generic webhook; the payload must be reshaped and signed with HMAC or an API key</span></td>
+              <td class="pick"><span class="chip good">Built in</span><span class="note"><code>holmes investigate alertmanager</code>, <code>/api/investigate</code></span></td>
+              <td><span class="chip bad">Build it</span></td></tr>
+            <tr><th scope="row">Linking incidents to changes</th>
+              <td><span class="chip good">GitLab</span><span class="note">GitLab CI/CD, no ArgoCD</span></td>
+              <td class="pick"><span class="chip warn">ArgoCD</span><span class="note">ArgoCD toolset; GitLab through MCP</span></td>
+              <td><span class="chip bad">Build it</span></td></tr>
+            <tr><th scope="row">Early detection</th>
+              <td><span class="chip warn">Evaluations</span><span class="note">Based on the incident history in the Agent Space</span></td>
+              <td class="pick"><span class="chip warn">Health checks</span><span class="note">A CRD run on a cron, maturity unclear</span></td>
+              <td><span class="chip bad">Build it</span></td></tr>
+            <tr><th scope="row">Slack</th>
+              <td><span class="chip good">Built in</span></td>
+              <td class="pick"><span class="chip warn">Wire it up</span><span class="note">Third-party Slack bot, Robusta, or post it yourself</span></td>
+              <td><span class="chip bad">Build it</span></td></tr>
+            <tr><th scope="row">Operational effort</th>
+              <td><span class="chip good">Near zero</span></td>
+              <td class="pick"><span class="chip warn">Medium</span><span class="note">Helm, upgrades, LLM</span></td>
+              <td><span class="chip bad">High</span></td></tr>
+            <tr><th scope="row">Cost per investigation</th>
+              <td><span class="chip warn">~$4</span><span class="note">~$0.50/minute, about 8 minutes; plus CloudWatch query charges</span></td>
+              <td class="pick"><span class="chip good">~$0.3–1.5</span><span class="note">LLM tokens only</span></td>
+              <td><span class="chip warn">Tokens + build effort</span><span class="note">A few weeks to a few months</span></td></tr>
+            <tr><th scope="row">Time to first use</th>
+              <td><span class="chip good">A few days</span></td>
+              <td class="pick"><span class="chip good">1–2 weeks</span></td>
+              <td><span class="chip bad">1–3 months</span></td></tr>
+            <tr><th scope="row">Control, customisation</th>
+              <td><span class="chip warn">Black box</span><span class="note">Only custom skills can be added</span></td>
+              <td class="pick"><span class="chip good">Open source</span><span class="note">Apache-2.0, CNCF Sandbox, v0.42 (Sep 2026)</span></td>
+              <td><span class="chip good">Full control</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="cost" aria-labelledby="h-cost">
+      <h2 id="h-cost"><span class="num">04</span>Monthly cost</h2>
+      <figure>
+        <div class="fig-scroll">
+          <svg class="dg" viewBox="0 0 1040 204" role="img" aria-label="Estimated monthly cost for 300 investigations. AWS DevOps Agent about 750 to 1800 USD. HolmesGPT with Claude Opus 5.5 about 180 to 450 USD. HolmesGPT with Claude Sonnet 5.5 about 90 to 240 USD. Operational effort not included.">
+            <line x1="260" y1="34" x2="260" y2="174" class="grid"/>
+            <line x1="445" y1="34" x2="445" y2="174" class="grid"/>
+            <line x1="630" y1="34" x2="630" y2="174" class="grid"/>
+            <line x1="815" y1="34" x2="815" y2="174" class="grid"/>
+            <line x1="1000" y1="34" x2="1000" y2="174" class="grid"/>
+            <text x="260" y="194" text-anchor="middle" class="mono">$0</text>
+            <text x="445" y="194" text-anchor="middle" class="mono">$500</text>
+            <text x="630" y="194" text-anchor="middle" class="mono">$1000</text>
+            <text x="815" y="194" text-anchor="middle" class="mono">$1500</text>
+            <text x="1000" y="194" text-anchor="end" class="mono">$2000</text>
+
+            <text x="20" y="59">AWS DevOps Agent</text>
+            <rect x="536" y="44" width="387" height="20" rx="3" class="bar-n"/>
+            <line x1="702" y1="40" x2="702" y2="68" class="mid"/>
+            <text x="932" y="59" class="sm">$750–$1800</text>
+
+            <text x="20" y="109">HolmesGPT + Opus 5.5</text>
+            <rect x="327" y="94" width="100" height="20" rx="3" class="bar-ac"/>
+            <text x="436" y="109" class="sm">$180–$450</text>
+
+            <text x="20" y="159">HolmesGPT + Sonnet 5.5</text>
+            <rect x="293" y="144" width="56" height="20" rx="3" class="bar-ac"/>
+            <text x="358" y="159" class="sm">$90–$240</text>
+          </svg>
+        </div>
+        <figcaption>Estimate for 300 investigations a month, drawn on one scale. Bars show the low–high range; the bold tick on the AWS bar is the 8-minutes-per-investigation level, about $1195. Operational effort not included.</figcaption>
+      </figure>
+      <div class="prose">
+        <ul>
+          <li><strong>300 a month is an assumption.</strong> Replace it with the real number of prod alerts after filtering out the dev clusters.</li>
+          <li><strong>AWS DevOps Agent</strong> charges $0.0083 per second, about $0.50 per minute, at 5–12 minutes per investigation. CloudWatch Logs Insights charges are not included. The first two months are free within a quota of 20 investigation hours a month, about 150 investigations at 8 minutes each.</li>
+          <li><strong>LLM for HolmesGPT</strong> assumes each investigation uses about 100k new input tokens, 400k cache-read tokens and 15k output tokens. Anthropic API prices are $2/$10 per million tokens for Sonnet 5.5 and $4/$20 for Opus 5.5; Bedrock prices differ. Re-measure with Langfuse during the pilot.</li>
+          <li><strong>Operational effort</strong> is HolmesGPT's largest cost and is not in the chart.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="build" aria-labelledby="h-build">
+      <h2 id="h-build"><span class="num">05</span>Why not build our own yet</h2>
+      <div class="prose">
+        <ul>
+          <li>The team is small and already committed to other platform work this quarter.</li>
+          <li>About 80% of an SRE agent's value is in good tools and domain knowledge, not in the agent loop. HolmesGPT already has the loop and the tools.</li>
+          <li>The part worth building ourselves is letting the agent act on its own, and that must go through an approval step and GitOps. Consider Deep Agents only at that stage, with HolmesGPT as the diagnosis step.</li>
+        </ul>
+      </div>
+      <figure>
+        <div class="fig-scroll">
+          <svg class="dg" viewBox="0 0 1040 240" role="img" aria-label="HolmesGPT only diagnoses and proposes. Every change goes through a human approval step, becomes a merge request to the GitOps repo, and is then synced by ArgoCD. The agent has no kubectl write access to the cluster.">
+            <defs>
+              <marker id="d5a" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+              <marker id="d5b" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah-ac"/></marker>
+              <marker id="d5c" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah-sig"/></marker>
+            </defs>
+            <path d="M195 48V40H335V48" class="edge-ac"/>
+            <text x="265" y="30" text-anchor="middle" class="sm b ac">Phases 1–2 · read-only</text>
+            <path d="M365 48V40H1015V48" class="edge"/>
+            <text x="690" y="30" text-anchor="middle" class="sm mu">Phase 3 · act through GitOps (Deep Agents if needed)</text>
+
+            <rect x="25" y="60" width="140" height="56" rx="5" class="box"/>
+            <text x="95" y="84" text-anchor="middle" class="b">Alert</text>
+            <text x="95" y="102" text-anchor="middle" class="sm mu">Prometheus, Sentry</text>
+
+            <rect x="195" y="60" width="140" height="56" rx="5" class="box-ac"/>
+            <text x="265" y="84" text-anchor="middle" class="b ac">HolmesGPT</text>
+            <text x="265" y="102" text-anchor="middle" class="sm">diagnoses</text>
+
+            <rect x="365" y="60" width="140" height="56" rx="5" class="box"/>
+            <text x="435" y="84" text-anchor="middle" class="b">Approval</text>
+            <text x="435" y="102" text-anchor="middle" class="sm mu">human reviewer</text>
+
+            <rect x="535" y="60" width="140" height="56" rx="5" class="box"/>
+            <text x="605" y="84" text-anchor="middle" class="b">GitLab MR</text>
+            <text x="605" y="102" text-anchor="middle" class="mono">cluster GitOps repo</text>
+
+            <rect x="705" y="60" width="140" height="56" rx="5" class="box"/>
+            <text x="775" y="84" text-anchor="middle" class="b">ArgoCD</text>
+            <text x="775" y="102" text-anchor="middle" class="sm mu">sync</text>
+
+            <rect x="875" y="60" width="140" height="56" rx="5" class="box"/>
+            <text x="945" y="84" text-anchor="middle" class="b">prod cluster</text>
+            <text x="945" y="102" text-anchor="middle" class="sm mu">applies the change</text>
+
+            <line x1="165" y1="88" x2="192" y2="88" class="edge" marker-end="url(#d5a)"/>
+            <line x1="335" y1="88" x2="362" y2="88" class="edge-ac" marker-end="url(#d5b)"/>
+            <line x1="505" y1="88" x2="532" y2="88" class="edge" marker-end="url(#d5a)"/>
+            <line x1="675" y1="88" x2="702" y2="88" class="edge" marker-end="url(#d5a)"/>
+            <line x1="845" y1="88" x2="872" y2="88" class="edge" marker-end="url(#d5a)"/>
+            <text x="180" y="138" text-anchor="middle" class="sm mu">triggers</text>
+            <text x="350" y="138" text-anchor="middle" class="sm mu">proposes</text>
+            <text x="520" y="138" text-anchor="middle" class="sm mu">once approved</text>
+            <text x="690" y="138" text-anchor="middle" class="sm mu">merge</text>
+            <text x="860" y="138" text-anchor="middle" class="sm mu">sync</text>
+
+            <path d="M265 116V190H945V120" class="edge-sig" marker-end="url(#d5c)"/>
+            <circle cx="605" cy="190" r="11" class="xmark"/>
+            <text x="605" y="195" text-anchor="middle" class="sm b sig">✕</text>
+            <text x="605" y="222" text-anchor="middle" class="sm sig">no direct kubectl write access</text>
+          </svg>
+        </div>
+        <figcaption>Diagnosis is kept apart from action. In phases 1–2, HolmesGPT only reads and proposes. Any later change goes through a reviewer and the GitOps repo; a direct kubectl path is never granted.</figcaption>
+      </figure>
+    </section>
+
+    <section id="architecture" aria-labelledby="h-architecture">
+      <h2 id="h-architecture"><span class="num">06</span>Proposed deployment architecture</h2>
+
+      <div class="prose">
+        <h3 id="placement">Where to put HolmesGPT: ops-hub makes sense as the hub</h3>
+        <p>The ops-hub VPC is already the hub. It peers with all four prod VPCs with routes in both directions, and is attached to every private zone (<code>int.example.com</code>, <code>int.example.net</code>, <code>int.example.org</code>). So it takes only <strong>1 Helm release</strong> on <code>ops-hub-eks</code>; the prod clusters only need a read-only ServiceAccount. The network is not fully open yet: the EKS API is open to 10.10.0.0/16, but Prometheus, ES and Kafka are not.</p>
+      </div>
+      <figure>
+        <div class="fig-scroll">
+          <svg class="dg" viewBox="0 0 1040 436" role="img" aria-label="Ops-hub is the peering hub to prod-core, prod-web, prod-support and prod-data. The EKS API of all four clusters opens port 443 to 10.10. Prometheus, Elasticsearch and Kafka in three prod VPCs block 10.10. The GitLab runner runs in the same private subnets where HolmesGPT will be placed.">
+            <defs>
+              <marker id="d6a" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+            </defs>
+
+            <rect x="20" y="118" width="320" height="200" rx="8" class="zone"/>
+            <text x="36" y="142" class="b">ops-hub · 10.10.0.0/16</text>
+            <text x="36" y="160" class="mono">APAC · hub peering + DNS</text>
+            <rect x="36" y="176" width="288" height="50" rx="5" class="box-ac"/>
+            <text x="180" y="197" text-anchor="middle" class="b ac">HolmesGPT · 1 Helm release</text>
+            <text x="180" y="215" text-anchor="middle" class="sm">dedicated subnet + nodegroup</text>
+            <rect x="36" y="240" width="288" height="62" rx="5" class="box-warn"/>
+            <text x="180" y="264" text-anchor="middle" class="b sig">GitLab runner (spot)</text>
+            <text x="180" y="284" text-anchor="middle" class="sm mu">shares the 3 private subnets today</text>
+
+            <line x1="340" y1="196" x2="516" y2="60" class="edge" marker-start="url(#d6a)" marker-end="url(#d6a)"/>
+            <line x1="340" y1="210" x2="516" y2="164" class="edge" marker-start="url(#d6a)" marker-end="url(#d6a)"/>
+            <line x1="340" y1="226" x2="516" y2="268" class="edge" marker-start="url(#d6a)" marker-end="url(#d6a)"/>
+            <line x1="340" y1="240" x2="516" y2="372" class="edge" marker-start="url(#d6a)" marker-end="url(#d6a)"/>
+            <text x="440" y="221" text-anchor="middle" class="sm mu">two-way peering</text>
+
+            <rect x="520" y="16" width="500" height="88" rx="5" class="box"/>
+            <text x="536" y="40" class="b">prod-core · 10.20.0.0/16 · APAC</text>
+            <text x="1008" y="40" text-anchor="end" class="mono">pcx-example</text>
+            <text x="536" y="64" class="sm ok">✓ EKS API :443 open to 10.10</text>
+            <text x="536" y="86" class="sm sig">✕ Prometheus :9090/9093 · ES :9200 · Kafka :9092 block 10.10</text>
+
+            <rect x="520" y="120" width="500" height="88" rx="5" class="box"/>
+            <text x="536" y="144" class="b">prod-web · 10.30.0.0/16 · US</text>
+            <text x="1008" y="144" text-anchor="end" class="mono">pcx-example</text>
+            <text x="536" y="168" class="sm ok">✓ EKS API :443 · internal ingress kong-internal :80</text>
+            <text x="536" y="190" class="sm sig">✕ Prometheus, Alertmanager :9090/9093 · Kafka :9092 block 10.10</text>
+
+            <rect x="520" y="224" width="500" height="88" rx="5" class="box"/>
+            <text x="536" y="248" class="b">prod-support · 10.40.0.0/16 · US</text>
+            <text x="1008" y="248" text-anchor="end" class="mono">pcx-example</text>
+            <text x="536" y="272" class="sm ok">✓ EKS API :443 · internal ingress kong-internal :80 (Prometheus)</text>
+            <text x="536" y="294" class="sm sig">✕ ES :9200 · Kafka :9092 block 10.10</text>
+
+            <rect x="520" y="328" width="500" height="88" rx="5" class="box-dash"/>
+            <text x="536" y="352" class="b">prod-data · 10.50.0.0/16 · APAC (optional)</text>
+            <text x="1008" y="352" text-anchor="end" class="mono">pcx-example</text>
+            <text x="536" y="376" class="sm ok">✓ EKS API :443 open only to 10.10, not to 10.20</text>
+            <text x="536" y="398" class="sm mu">Data sources not checked yet</text>
+          </svg>
+        </div>
+        <figcaption>Checked on AWS on Oct 9, 2026. Ops-hub has routes in both directions to all four prod VPCs, and the EKS API of every cluster opens 443 to 10.10.0.0/16. Prometheus, ES and Kafka are currently open only to their own VPC and to 10.20.0.0/16. The GitLab runner runs in the same private subnets, so open them only to a dedicated HolmesGPT subnet, not to all of 10.10.0.0/16.</figcaption>
+      </figure>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th scope="col">Criterion</th><th scope="col" class="pick">ops-hub (hub)</th><th scope="col">prod-core</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">EKS API of prod-core, prod-web, prod-support</th>
+              <td class="pick"><span class="chip good">Already open</span><span class="note">443 open to 10.10.0.0/16</span></td>
+              <td><span class="chip good">Already open</span><span class="note">443 open to 10.20.0.0/16; prod-core uses an in-cluster SA</span></td></tr>
+            <tr><th scope="row">EKS API of prod-data</th>
+              <td class="pick"><span class="chip good">Already open</span></td>
+              <td><span class="chip bad">Not open</span></td></tr>
+            <tr><th scope="row">Prometheus, ES, Kafka</th>
+              <td class="pick"><span class="chip warn">Add 7 SG rules</span></td>
+              <td><span class="chip good">Already open</span></td></tr>
+            <tr><th scope="row">Static ServiceAccount tokens</th>
+              <td class="pick"><span class="chip warn">3 clusters</span></td>
+              <td><span class="chip warn">2 clusters</span></td></tr>
+            <tr><th scope="row">Separated from prod workloads</th>
+              <td class="pick"><span class="chip good">Yes</span></td>
+              <td><span class="chip bad">No</span></td></tr>
+            <tr><th scope="row">Specific risks</th>
+              <td class="pick"><span class="chip warn">To be fixed</span><span class="note">Shares subnets with the GitLab runner; the ops-hub EKS API is public, open to 0.0.0.0/0</span></td>
+              <td><span class="chip warn">Acceptable</span><span class="note">The agent runs in the same cluster as prod applications</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="prose">
+        <p>Ops-hub is the right long-term choice: it fits the hub role, covers prod-data too, and keeps the agent apart from prod workloads. But the work below has to be done before it runs. To pilot right away without network changes, prod-core works today and the release can move to ops-hub later.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th scope="col">Work needed for ops-hub</th><th scope="col">Details</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Dedicated subnet and nodegroup for HolmesGPT</th>
+              <td>The three current private subnets (<code>10.10.48.0/20</code>, <code>10.10.64.0/20</code>, <code>10.10.80.0/20</code>) also run the spot GitLab runner nodegroup. If the SGs open to all of 10.10.0.0/16, any CI job can read prod Kafka and ES, which have no auth. A small dedicated subnet is needed, with a tainted nodegroup and SGs open only to that range.</td></tr>
+            <tr><th scope="row">Add 7 security group rules</th>
+              <td>prod-core: the monitoring (:9090/9093), ES (:9200) and Kafka (:9092) security groups. prod-web: monitoring and Kafka. prod-support: ES and Kafka. When the IaC leaves security group rules unmanaged (<code>manage_security_group_rules = false</code>), adding them with the CLI or the console causes no drift. Same-region peering can reference security groups instead of CIDRs; cross-region peering needs CIDRs.</td></tr>
+            <tr><th scope="row">Narrow the ops-hub EKS API</th>
+              <td><code>ops-hub-eks</code> has only a public endpoint, open to 0.0.0.0/0. This cluster will hold read tokens for 3 prod clusters, so enable the private endpoint and restrict <code>publicAccessCidrs</code>.</td></tr>
+            <tr><th scope="row">Read-only ServiceAccount on 3 prod clusters</th>
+              <td>Manifests through each cluster's GitOps repo. Tokens stored in Secrets Manager and synced into ops-hub through ExternalSecret.</td></tr>
+            <tr><th scope="row">Inbound path for alerts</th>
+              <td>No inbound path needed. The <code>holmes-slackbot</code> Slack bot uses Socket Mode and only opens an outbound connection to Slack through NAT. A relay receiving Alertmanager webhooks is the fallback, not built; if used, it needs an internal ingress open to the Alertmanager EC2 instances in 10.20 and 10.30.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <figure>
+        <div class="fig-scroll">
+          <svg class="dg" viewBox="0 0 1040 410" role="img" aria-label="Proposed alert flow. Alertmanager, Sentry and Grafana keep posting alerts to Slack as today. holmes-slackbot receives message events through Socket Mode, filters and de-duplicates them, calls HolmesGPT on ops-hub, and replies in the original alert's thread. Scheduled health checks call HolmesGPT directly and post the results to Slack. HolmesGPT calls read-only tools and sends prompts through LiteLLM, with traces in Langfuse.">
+            <defs>
+              <marker id="d3a" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker>
+              <marker id="d3b" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah-ac"/></marker>
+            </defs>
+
+            <rect x="330" y="16" width="290" height="46" rx="5" class="box"/>
+            <text x="475" y="36" text-anchor="middle" class="b">Slack · #alerts-ops</text>
+            <text x="475" y="53" text-anchor="middle" class="sm mu">original alert + analysis thread</text>
+
+            <rect x="20" y="104" width="190" height="46" rx="4" class="box"/>
+            <text x="115" y="123" text-anchor="middle" class="b">Alertmanager</text>
+            <text x="115" y="140" text-anchor="middle" class="mono">EC2 monitoring · Ansible</text>
+            <rect x="20" y="166" width="190" height="40" rx="4" class="box"/>
+            <text x="115" y="191" text-anchor="middle">Sentry self-host</text>
+            <rect x="20" y="222" width="190" height="40" rx="4" class="box"/>
+            <text x="115" y="247" text-anchor="middle">Grafana alerting</text>
+            <rect x="20" y="318" width="190" height="46" rx="4" class="box"/>
+            <text x="115" y="337" text-anchor="middle" class="b">Scheduled health check</text>
+            <text x="115" y="354" text-anchor="middle" class="mono">CRD · cron (UTC)</text>
+
+            <path d="M115 104V39H327" class="edge" marker-end="url(#d3a)"/>
+            <text x="123" y="80" class="sm mu">as today</text>
+
+            <path d="M210 186H228V50H327" class="edge" marker-end="url(#d3a)"/>
+            <path d="M210 242H228V186" class="edge"/>
+
+            <line x1="390" y1="62" x2="390" y2="163" class="edge-ac" marker-end="url(#d3b)"/>
+            <text x="398" y="118" class="sm mu">events</text>
+            <line x1="345" y1="166" x2="345" y2="65" class="edge" marker-end="url(#d3a)"/>
+            <text x="337" y="118" text-anchor="end" class="sm mu">replies</text>
+
+            <rect x="250" y="166" width="150" height="96" rx="5" class="box"/>
+            <text x="325" y="198" text-anchor="middle" class="b">holmes-slackbot</text>
+            <text x="325" y="220" text-anchor="middle" class="sm mu">Socket Mode</text>
+            <text x="325" y="238" text-anchor="middle" class="sm mu">filter, de-dup</text>
+
+            <line x1="400" y1="214" x2="477" y2="214" class="edge-ac" marker-end="url(#d3b)"/>
+            <text x="439" y="205" text-anchor="middle" class="sm mu">investigate</text>
+
+            <path d="M210 341H450V272H477" class="edge" marker-end="url(#d3a)"/>
+            <text x="330" y="334" text-anchor="middle" class="sm mu">scheduled</text>
+
+            <rect x="480" y="140" width="190" height="150" rx="6" class="box-ac"/>
+            <text x="575" y="168" text-anchor="middle" class="b ac">HolmesGPT</text>
+            <text x="575" y="187" text-anchor="middle" class="mono">ops-hub</text>
+            <text x="575" y="209" text-anchor="middle" class="sm">runbook + custom tool</text>
+            <line x1="494" y1="224" x2="656" y2="224" class="grid"/>
+            <text x="575" y="248" text-anchor="middle" class="sm mu">read RBAC, no secrets</text>
+            <text x="575" y="268" text-anchor="middle" class="sm mu">Pod Identity read-only</text>
+
+            <line x1="575" y1="140" x2="575" y2="65" class="edge-ac" marker-end="url(#d3b)"/>
+            <text x="583" y="106" class="sm mu">health check results</text>
+
+            <line x1="670" y1="215" x2="720" y2="215" class="edge"/>
+            <line x1="720" y1="116" x2="720" y2="324" class="edge"/>
+            <line x1="720" y1="116" x2="757" y2="116" class="edge" marker-end="url(#d3a)"/>
+            <line x1="720" y1="168" x2="757" y2="168" class="edge" marker-end="url(#d3a)"/>
+            <line x1="720" y1="220" x2="757" y2="220" class="edge" marker-end="url(#d3a)"/>
+            <line x1="720" y1="272" x2="757" y2="272" class="edge" marker-end="url(#d3a)"/>
+            <line x1="720" y1="324" x2="757" y2="324" class="edge" marker-end="url(#d3a)"/>
+            <text x="714" y="306" text-anchor="end" class="sm mu">read-only</text>
+
+            <rect x="760" y="96" width="260" height="40" rx="4" class="box"/>
+            <text x="890" y="121" text-anchor="middle" class="sm">3 EKS APIs · read-only token</text>
+            <rect x="760" y="148" width="260" height="40" rx="4" class="box"/>
+            <text x="890" y="173" text-anchor="middle" class="sm">Prometheus core, web, support</text>
+            <rect x="760" y="200" width="260" height="40" rx="4" class="box"/>
+            <text x="890" y="225" text-anchor="middle" class="sm">ES core, support · reads frozen</text>
+            <rect x="760" y="252" width="260" height="40" rx="4" class="box"/>
+            <text x="890" y="277" text-anchor="middle" class="sm">Kafka · kminion · uReplicator</text>
+            <rect x="760" y="304" width="260" height="40" rx="4" class="box"/>
+            <text x="890" y="329" text-anchor="middle" class="sm">AWS API · CloudWatch, ASG</text>
+
+            <line x1="575" y1="290" x2="575" y2="347" class="edge-ac" marker-end="url(#d3b)"/>
+            <text x="583" y="324" class="sm mu">prompt</text>
+            <rect x="480" y="350" width="190" height="46" rx="4" class="box"/>
+            <text x="575" y="369" text-anchor="middle" class="b">LiteLLM</text>
+            <text x="575" y="386" text-anchor="middle" class="mono">→ Claude / Gemini</text>
+
+            <line x1="670" y1="376" x2="757" y2="376" class="edge" marker-end="url(#d3a)"/>
+            <text x="714" y="368" text-anchor="middle" class="sm mu">traces</text>
+            <rect x="760" y="356" width="170" height="40" rx="4" class="box"/>
+            <text x="845" y="381" text-anchor="middle" class="sm">Langfuse · trace</text>
+          </svg>
+        </div>
+        <figcaption>Alertmanager, Sentry and Grafana keep posting alerts to Slack as before, with no changes. <code>holmes-slackbot</code> receives message events through Socket Mode, filters by prod and severity, de-duplicates, then calls HolmesGPT on ops-hub; HolmesGPT calls tools in the prod VPCs over peering, and the bot posts the result in the thread right under the original alert. A relay receiving Alertmanager webhooks is the fallback, not built.</figcaption>
+      </figure>
+      <div class="prose">
+        <h3>Permission boundaries</h3>
+        <ul>
+          <li><strong>Kubernetes.</strong> Each prod cluster gets a ServiceAccount whose ClusterRole has only <code>get/list/watch</code> and no <code>secrets</code>. Some ConfigMaps hold plaintext third-party keys and tokens, so drop <code>configmaps</code> from the permissions or add a redaction step.</li>
+          <li><strong>AWS.</strong> Create a Pod Identity role such as <code>holmesgpt-aws-mcp-pod-role</code> on ops-hub. One role can read the AWS API in every region because there is only one account. The role allows only <code>Describe*</code>, CloudWatch read and <code>autoscaling:Describe*</code>. Deny <code>secretsmanager:GetSecretValue</code> and <code>iam:*</code>.</li>
+          <li><strong>Tokens.</strong> HolmesGPT's multi-cluster mode needs static ServiceAccount tokens in the kubeconfig; the <code>aws eks get-token</code> plugin does not run in the MCP pod. Use a read-only SA, keep the token in Secrets Manager through ExternalSecret and rotate it regularly. If long-lived tokens are not acceptable, run one release per cluster.</li>
+          <li><strong>LLM.</strong> Go through a LiteLLM gateway for spend limits and Langfuse traces, or call the provider directly during the pilot.</li>
+          <li><strong>Alertmanager.</strong> No receiver needs to be added: the bot reads alerts right in Slack and drops those tagged environment dev/stg, because dev-core shuts down every evening. Just add <code>_fp:{{ .Fingerprint }}_</code> to <code>slack.tmpl</code> to de-duplicate per alert, and pin <code>alertmanager_version</code> before running Ansible.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="roadmap" aria-labelledby="h-roadmap">
+      <h2 id="h-roadmap"><span class="num">07</span>Roadmap</h2>
+      <figure>
+        <div class="fig-scroll">
+          <svg class="dg" viewBox="0 0 1040 292" role="img" aria-label="A 10-week roadmap. Week 1: preparation. Weeks 2 and 3: HolmesGPT pilot on prod-core and re-scoring of past incidents. Weeks 4 to 6: extend to 3 prod clusters and turn on health checks. In parallel from week 2, trial AWS DevOps Agent during its 2 free months. The main tool is chosen at the end of week 8, before the free period ends. Approved actions through GitOps come later.">
+            <text x="20" y="28" class="sm mu">Week</text>
+            <text x="243" y="28" text-anchor="middle" class="mono">W1</text>
+            <text x="309" y="28" text-anchor="middle" class="mono">W2</text>
+            <text x="375" y="28" text-anchor="middle" class="mono">W3</text>
+            <text x="441" y="28" text-anchor="middle" class="mono">W4</text>
+            <text x="507" y="28" text-anchor="middle" class="mono">W5</text>
+            <text x="573" y="28" text-anchor="middle" class="mono">W6</text>
+            <text x="639" y="28" text-anchor="middle" class="mono">W7</text>
+            <text x="705" y="28" text-anchor="middle" class="mono">W8</text>
+            <text x="771" y="28" text-anchor="middle" class="mono">W9</text>
+            <text x="837" y="28" text-anchor="middle" class="mono">W10</text>
+            <text x="955" y="28" text-anchor="middle" class="mono">Later</text>
+
+            <line x1="210" y1="38" x2="210" y2="244" class="grid"/>
+            <line x1="276" y1="38" x2="276" y2="244" class="grid"/>
+            <line x1="342" y1="38" x2="342" y2="244" class="grid"/>
+            <line x1="408" y1="38" x2="408" y2="244" class="grid"/>
+            <line x1="474" y1="38" x2="474" y2="244" class="grid"/>
+            <line x1="540" y1="38" x2="540" y2="244" class="grid"/>
+            <line x1="606" y1="38" x2="606" y2="244" class="grid"/>
+            <line x1="672" y1="38" x2="672" y2="244" class="grid"/>
+            <line x1="738" y1="38" x2="738" y2="244" class="grid"/>
+            <line x1="804" y1="38" x2="804" y2="244" class="grid"/>
+            <line x1="870" y1="38" x2="870" y2="244" class="grid"/>
+
+            <text x="20" y="70">Preparation</text>
+            <rect x="210" y="52" width="66" height="26" rx="3" class="bar-n"/>
+            <text x="243" y="70" text-anchor="middle" class="sm inv">runbook</text>
+
+            <text x="20" y="112">Pilot on prod-core</text>
+            <rect x="276" y="94" width="132" height="26" rx="3" class="bar-ac"/>
+            <text x="342" y="112" text-anchor="middle" class="sm inv">replay incidents</text>
+
+            <text x="20" y="154">Extend to 3 clusters</text>
+            <rect x="408" y="136" width="198" height="26" rx="3" class="bar-ac"/>
+            <text x="507" y="154" text-anchor="middle" class="sm inv">+ health check</text>
+
+            <text x="20" y="196">Trial AWS DevOps Agent</text>
+            <rect x="276" y="178" width="574" height="26" rx="3" class="bar-opt"/>
+            <text x="290" y="196" class="sm mu">2 free months · optional</text>
+
+            <text x="20" y="238">Approved actions</text>
+            <rect x="890" y="220" width="130" height="26" rx="3" class="bar-opt"/>
+            <text x="955" y="238" text-anchor="middle" class="sm mu">via GitOps</text>
+
+            <line x1="738" y1="40" x2="738" y2="250" class="ms-line"/>
+            <polygon points="408,252 416,260 408,268 400,260" class="ms"/>
+            <text x="408" y="286" text-anchor="middle" class="sm">replay scored</text>
+            <polygon points="738,252 746,260 738,268 730,260" class="ms"/>
+            <text x="738" y="286" text-anchor="middle" class="sm">main tool chosen</text>
+          </svg>
+        </div>
+        <figcaption>Solid bars are the main work; dashed bars are optional or deferred. The tool decision sits at the end of week 8, before AWS DevOps Agent's 2 free months run out.</figcaption>
+      </figure>
+      <div class="phases">
+        <div class="phase prep">
+          <span class="phase-when">Week 1</span>
+          <h3>Preparation that pays off whichever tool we pick</h3>
+          <ul>
+            <li>Write runbooks from about 60 investigation notes. Examples of what the agent will get wrong unless taught:
+              <ul>
+                <li>urep lag divided by the consume rate coming out at about 32 seconds is normal.</li>
+                <li>For kminion gauges use <code>deriv()</code>, not <code>rate()</code>; the label is <code>topic_name</code>.</li>
+                <li>Every <code>*TimeMs</code> metric from the jmx exporter is actually a counter.</li>
+                <li>New pods with restart=0 usually mean the node went NotReady.</li>
+              </ul>
+            </li>
+            <li>Create read-only identities and prepare the ops-hub network as in section 06: dedicated subnet, 7 SG rules, narrowed EKS API.</li>
+            <li>Settle the LLM policy. Kong logs contain customer IPs and query strings.</li>
+          </ul>
+        </div>
+        <div class="phase">
+          <span class="phase-when">Weeks 2–3</span>
+          <h3>HolmesGPT pilot on ops-hub, pointed at prod-core</h3>
+          <ul>
+            <li>Add the HolmesGPT app (standalone Helm chart) to the hub's GitOps repo, with a read-only ServiceAccount in the prod-core GitOps repo.</li>
+            <li>MVP: run <code>holmes-slackbot</code> with <code>DRY_RUN</code> on one alert channel and read the results in the logs. Then turn on thread replies and add channels one by one.</li>
+            <li>Re-score 6–8 incidents from section 01, which already have known answers. Measure RCA accuracy, time and cost.</li>
+          </ul>
+        </div>
+        <div class="phase">
+          <span class="phase-when">Weeks 4–6</span>
+          <h3>Extend to the remaining 3 prod clusters</h3>
+          <ul>
+            <li>prod-web, prod-support, prod-data.</li>
+            <li>Add the prod-web and prod-support contexts to the kubeconfig of the release on ops-hub, with read-only ServiceAccounts through their GitOps repos.</li>
+            <li>Turn on scheduled health checks for the signals in section 08.</li>
+          </ul>
+        </div>
+        <div class="phase opt">
+          <span class="phase-when">In parallel, optional</span>
+          <h3>Trial AWS DevOps Agent, about 1 day of setup</h3>
+          <ul>
+            <li>Agent Space in a supported region.</li>
+            <li>Access entry <code>AmazonAIOpsAssistantPolicy</code> on the 4 prod clusters. All 4 clusters are already in <code>API_AND_CONFIG_MAP</code> mode, so access entries work.</li>
+            <li>Connect GitLab and Slack, and set a $10 guardrail per investigation.</li>
+            <li>Run it on the same set of incidents and decide on the numbers. If you have an AWS Support plan that credits DevOps Agent, the balance tips towards AWS.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="early-detection" aria-labelledby="h-early-detection">
+      <h2 id="h-early-detection"><span class="num">08</span>Early detection needs alert rules</h2>
+      <div class="prose">
+        <p>An agent can only investigate when there is a signal. None of the existing alert rules watched uReplicator or consumer lag. The signals below should be fixed Prometheus rules; the agent investigates when they fire.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th scope="col">Signal</th><th scope="col">How to measure</th><th scope="col">Incident it would have flagged</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Consumer lag in seconds</th><td>kminion lag divided by the <code>deriv()</code> of the high water mark, for shop-analytics-worker, data-worker, logstash</td><td>Two consumers stuck at their throughput ceiling</td></tr>
+            <tr><th scope="row">Partition count mismatch between source and destination</th><td><code>GET /validation/srcKafka</code> on the urep controller, on a schedule</td><td>New partitions never mirrored; millions of messages lost</td></tr>
+            <tr><th scope="row">Disk filling up</th><td><code>predict_linear</code> on Kafka broker and node disks</td><td>Kafka disks on course to fill within weeks; <code>kong.log</code> filling node disks</td></tr>
+            <tr><th scope="row">Rising Evicted pods, node DiskPressure or NotReady</th><td>kube-state-metrics and Kubernetes events</td><td>Three node incidents in one month</td></tr>
+            <tr><th scope="row">Redis network throttling or close to OOM</th><td>CloudWatch <code>NetworkBandwidthOutAllowanceExceeded</code>; Redis working set against its limit</td><td>One Redis node throttled; another past 80% of its limit</td></tr>
+            <tr><th scope="row">Spot nodes replaced continuously</th><td>Count the scaling activities of the spot ASG</td><td>Spot churn restarting consumers</td></tr>
+            <tr><th scope="row">Image drift between git and live</th><td>ArgoCD OutOfSync with a diff on the image tag</td><td>A silent rollback</td></tr>
+            <tr><th scope="row">Certificates about to expire</th><td>blackbox exporter</td><td>A wildcard certificate close to expiry</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="prose">
+        <p>Where an LLM does better than rules is a daily risk report: workloads without memory limits on hot nodes, drift between git and live, capacity forecasts. This fits HolmesGPT's scheduled health checks or AWS DevOps Agent's Evaluations.</p>
+      </div>
+    </section>
+
+    <section id="risks" aria-labelledby="h-risks">
+      <h2 id="h-risks"><span class="num">09</span>Risks to design for from the start</h2>
+      <div class="prose">
+        <ul>
+          <li><strong>Prompt injection through logs.</strong> <code>logs-kong</code> contains arbitrary headers and query strings from the internet. Grant only read tools in the first phase.</li>
+          <li><strong>A confident but wrong agent.</strong> Earlier investigation sessions reached a few conclusions that had to be retracted: CORS max-age, NLB 5-tuple, "JVM running for 134 days". Output should always include the query and the evidence, and keep hypotheses apart from conclusions.</li>
+          <li><strong>Metric quality.</strong> Many Prometheus instances keep only 1 day, the jmx exporter has bugs, one broker's exporter is flaky. Unless the runbook says so, the agent will conclude "the metric does not exist".</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="decisions" aria-labelledby="h-decisions">
+      <h2 id="h-decisions"><span class="num">10</span>To decide before going further</h2>
+      <ol class="ask">
+        <li><strong>May prod logs be sent to an LLM outside AWS, or must we use Bedrock?</strong><span class="why">Decides the provider and where LiteLLM runs. <strong>Decided Oct 12, 2026:</strong> the DeepSeek API, accepting the provider's data-processing terms.</span></li>
+        <li><strong>Do you have an AWS Support plan that credits DevOps Agent?</strong><span class="why">If so, the AWS cost is close to zero and the balance tips towards AWS.</span></li>
+        <li><strong>Are long-lived, read-only ServiceAccount tokens acceptable for prod-core, prod-web and prod-support?</strong><span class="why">If not, run one release per cluster instead of one central release. prod-web serves customer traffic, so also decide which namespaces may have their logs sent to the LLM. <strong>Decided Oct 10, 2026:</strong> no tokens needed; one central release uses EKS access entries and reads all of prod-web except Secrets and ConfigMaps.</span></li>
+      </ol>
+    </section>
+
+    <section id="sources" aria-labelledby="h-sources">
+      <h2 id="h-sources">Sources</h2>
+      <ul class="sources">
+        <li><a href="https://aws.amazon.com/blogs/mt/announcing-general-availability-of-aws-devops-agent/">Announcing GA of AWS DevOps Agent</a></li>
+        <li><a href="https://docs.aws.amazon.com/devopsagent/latest/userguide/about-aws-devops-agent-supported-regions.html">AWS DevOps Agent – Supported Regions</a></li>
+        <li><a href="https://aws.amazon.com/devops-agent/pricing/">AWS DevOps Agent – Pricing</a></li>
+        <li><a href="https://aws.amazon.com/blogs/mt/control-investigation-costs-before-they-start-with-aws-devops-agent/">Control investigation costs with AWS DevOps Agent</a></li>
+        <li><a href="https://docs.aws.amazon.com/devopsagent/latest/userguide/configuring-integrations-and-knowledge-aws-eks-access-setup.html">AWS DevOps Agent – EKS access setup</a></li>
+        <li><a href="https://docs.aws.amazon.com/devopsagent/latest/userguide/configuring-integrations-and-knowledge-invoking-devops-agent-through-webhook.html">AWS DevOps Agent – Invoking through webhook</a></li>
+        <li><a href="https://repost.aws/articles/ARaSxlinp8Q5ewhtJ7F_kPyw/how-to-resolve-400-bad-request-when-sending-grafana-alert-webhooks-to-aws-devops-agent">re:Post – Grafana webhook 400 to DevOps Agent</a></li>
+        <li><a href="https://docs.aws.amazon.com/devopsagent/latest/userguide/configuring-capabilities-for-aws-devops-agent-connecting-to-privately-hosted-tools.html">AWS DevOps Agent – Connecting to privately hosted tools</a></li>
+        <li><a href="https://aws.amazon.com/blogs/devops/securely-connect-aws-devops-agent-to-private-services-in-your-vpcs/">Securely connect AWS DevOps Agent to private services in your VPCs</a></li>
+        <li><a href="https://docs.aws.amazon.com/pdfs/devopsagent/latest/userguide/devops-agent-ug.pdf">AWS DevOps Agent User Guide (PDF): Connecting MCP Servers, Bring-your-own telemetry, Private connections, Connecting Grafana, Quotas</a></li>
+        <li><a href="https://github.com/confluentinc/mcp-confluent">mcp-confluent (MCP server for Kafka)</a></li>
+        <li><a href="https://github.com/elastic/mcp-server-elasticsearch">Elastic mcp-server-elasticsearch (8.x/9.x, deprecated)</a></li>
+        <li><a href="https://github.com/HolmesGPT/holmesgpt">HolmesGPT on GitHub (CNCF Sandbox)</a></li>
+        <li><a href="https://www.cncf.io/projects/holmesgpt/">HolmesGPT on CNCF</a></li>
+        <li><a href="https://pypi.org/project/holmesgpt/">holmesgpt on PyPI</a></li>
+        <li><a href="https://holmesgpt.dev/dev/operator/scheduled-health-checks/">HolmesGPT – Scheduled Health Checks</a></li>
+        <li><a href="https://pypi.org/project/mcp-grafana/">mcp-grafana on PyPI</a></li>
+        <li><a href="https://docs.langchain.com/oss/python/deepagents/overview">LangChain Deep Agents docs</a></li>
+      </ul>
+    </section>
+
+    <footer class="end">Written on Oct 9, 2026 from a month of investigation notes and each tool's current documentation. Peering, routes, security groups and DNS were checked directly on AWS on the same day. Cost figures are estimates.</footer>
+  </main>
+</div>
+</body>
+</html>

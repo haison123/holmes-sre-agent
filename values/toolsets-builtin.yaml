@@ -1,0 +1,65 @@
+# holmesgpt values: built-in toolsets (on, off, and their config). Merged with ../values.yaml through kustomization.yaml (additionalValuesFiles).
+toolsets:
+  # Kubernetes goes through the multi-cluster MCP addon; the built-in kubectl toolsets would act
+  # on ops-hub itself with the holmes ServiceAccount.
+  kubernetes/core: {enabled: false}
+  kubernetes/logs: {enabled: false}
+  # TEMPORARY for the pilot (2026-10-11): bash on with the "extended" allowlist (cat, jq, grep,
+  # sort, find, ...), mainly so the model can read tool results Holmes saves under /tmp/.holmes.
+  # Not secret-safe: these commands can read the pod env (OPENROUTER_API_KEY, HOLMES_API_KEY)
+  # and the holmes ServiceAccount token. Commands outside the allowlist (curl,
+  # nc, python3, ...) fail, since the API has no approval flow.
+  # kubectl is denied: it would query ops-hub with the holmes ServiceAccount, not the prod
+  # clusters, and the result would look like prd data.
+  # Kept after the 2026-10-19 benchmark (doc/benchmark): of 4 calls, 2 converted Prometheus epochs with
+  # date, 2 read results over 25,000 tokens that Holmes had saved to a file (one jq guessed the file's structure wrong,
+  # one grep matched nothing), and a for loop was refused ("complex syntax" needs an approval the API cannot give).
+  # The deny entries below block the obvious ways to print the pod env and the service-account token. Deny entries are
+  # prefixes of each command, so `grep -a . /proc/self/environ` still gets through: not a complete fix.
+  bash:
+    enabled: true
+    config:
+      builtin_allowlist: extended
+      deny: ["kubectl", "env", "printenv", "cat /proc", "head /proc", "tail /proc", "base64 /proc", "strings /proc",
+             "cat /var/run/secrets", "head /var/run/secrets", "base64 /var/run/secrets"]
+  robusta: {enabled: false}            # Robusta SaaS only
+  internet: {enabled: false}           # no free-form URL fetching
+
+  # Off since 2026-10-19: the platform-prometheus toolset (toolset-prom.yaml, code in ../prom/) replaces it, with times
+  # in ICT, a time parameter for instant queries and a reason for every empty result (upgrade plan step 2.1,
+  # see doc/benchmark). The instances stay listed so turning it back on is a one-line change.
+  # Reachable through the prod security-group rules for the hub's range (10.10.0.0/16).
+  # With several instances HolmesGPT adds an `instance` parameter to every tool.
+  # Result size: a query result over min(15% of the window, 25000 tokens) = 25000 tokens is dropped
+  # and replaced by a summary (series count, label cardinality, a topk suggestion); it is not saved
+  # under /tmp/.holmes. query_response_size_limit_pct can only lower that limit (at 262144 tokens,
+  # 10 or more changes nothing). Left unset: on 2026-10-12 one query in 30 went over (31k tokens)
+  # and the next largest was about 12k characters.
+  prometheus/metrics:
+    enabled: false
+    config:
+      instances:
+        - name: core                   # prod-core, core Kafka, uReplicator; 30 days
+          prometheus_url: http://monitoring.int.example.com:9090
+        - name: support                # prod-support; 2 days; through the support cluster's internal ingress
+          prometheus_url: http://prometheus-k8s.int.example.org
+        - name: web             # prod-web, web Kafka; 15 days; needs a return route to the hub VPC
+          prometheus_url: http://monitoring.int.example.net:9090
+
+  # Off since 2026-10-18. elasticsearch_mappings has no size limit, and GET logs-kong/_mapping returns one
+  # copy per backing index: tens of MB per cluster with a few hundred indices, millions of tokens. Parsing,
+  # counting and saving that result took about 1.8 GB in this 2Gi container; the server stopped answering
+  # its probes, the liveness probe restarted it, and the question running next to it died (exit 137).
+  # The built-in search skips frozen indices anyway; the platform-es-frozen tools below cover counts, rows
+  # and fields.
+  elasticsearch/data:
+    enabled: false
+    config:
+      instances:
+        - name: core                   # logs-k8s-*, logs-kong (ES 7.10.1, no auth)
+          api_url: http://elasticsearch.int.example.com:9200
+        - name: support                # logs-k8s-* of prod-web and prod-support, logs-kong (web), logs-kong-support
+          api_url: http://es.int.example.org
+
+  # kafka/admin is left out on purpose: Kafka/uReplicator metrics come from Prometheus, and Kafka
+  # has no auth.

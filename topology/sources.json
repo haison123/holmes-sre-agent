@@ -1,0 +1,69 @@
+{
+  "retention_days": 14,
+  "kafka": {
+    "core": {
+      "k8s": "prod-core",
+      "bootstrap": "kafka-1.int.example.com:9092,kafka-2.int.example.com:9092,kafka-3.int.example.com:9092",
+      "prometheus": "http://monitoring.int.example.com:9090"
+    },
+    "web": {
+      "k8s": "prod-web",
+      "bootstrap": "kafka-1.int.example.net:9092,kafka-2.int.example.net:9092,kafka-3.int.example.net:9092",
+      "prometheus": "http://monitoring.int.example.net:9090"
+    },
+    "support": {
+      "k8s": "prod-support",
+      "bootstrap": "kafka-1.int.example.org:9092,kafka-2.int.example.org:9092,kafka-3.int.example.org:9092",
+      "prometheus": "http://prometheus-k8s.int.example.org"
+    }
+  },
+  "ureplicator": [
+    {
+      "name": "urep-core",
+      "k8s": "prod-core",
+      "prometheus": "http://monitoring.int.example.com:9090",
+      "clusters": {
+        "apse1": "core",
+        "use1": "web"
+      }
+    },
+    {
+      "name": "urep-support",
+      "k8s": "prod-support",
+      "prometheus": "http://prometheus-k8s.int.example.org",
+      "clusters": {
+        "core": "core",
+        "web": "web",
+        "support": "support"
+      }
+    }
+  ],
+  "cidrs": {
+    "10.20.0.0/16": "core prod VPC, ap-southeast-1",
+    "10.30.0.0/16": "web prod VPC, us-east-1",
+    "10.40.0.0/16": "support prod VPC, us-east-1",
+    "10.10.0.0/16": "ops-hub VPC",
+    "10.50.0.0/16": "data VPC (prod-data)",
+    "192.168.0.0/16": "office network or VPN"
+  },
+  "gitlab": {
+    "group": "example-org",
+    "registry": "registry.gitlab.com",
+    "gitops_repos": {
+      "example-org/gitops/prod-core": "prod-core",
+      "example-org/gitops/prod-web": "prod-web",
+      "example-org/gitops/prod-support": "prod-support"
+    },
+    "infra_repos": {
+      "example-org/infra/ansible": "hosts configured by Ansible",
+      "example-org/infra/helm-charts": "Helm charts"
+    },
+    "skip_repos": [
+      "example-org/gitops/staging",
+      "example-org/sre/holmes-sre-agent"
+    ],
+    "library_pattern": "common|shared|-lib$|/lib-",
+    "app_deploy_dir": "k8s",
+    "image_tag_refs": ["{tag}", "v{tag}"]
+  }
+}

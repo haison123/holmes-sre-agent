@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Interactive HolmesGPT chat (see holmes-chat.py and README.md). uv supplies Python 3.12, rich and prompt_toolkit.
+# Resolve the real location, so an alias or a symlink to this file from anywhere still finds holmes-chat.py.
+here="$(cd "$(dirname "$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$0")")" && pwd)"
+exec uv run --quiet --no-project --python 3.12 --with 'rich==13.9.4' --with 'prompt-toolkit==3.0.48' \
+  python "$here/holmes-chat.py" "$@"

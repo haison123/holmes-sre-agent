@@ -1,0 +1,113 @@
+# holmesgpt values: MCP server gitlab (gitlab.com group example-org, read only). Merged with ../values.yaml through kustomization.yaml (additionalValuesFiles).
+mcpAddons:
+  # GitLab (gitlab.com, group example-org): supergateway running
+  # `npx -y @zereight/mcp-gitlab@2.1.46`. Checked in that package's code (2026-10-13):
+  # - readOnly is enforced at call time too, and execute_graphql refuses mutations. The chart defaults to
+  #   readOnly false and its comment asks for an `api` token: here readOnly true and a read_api token.
+  # - GITLAB_TOOLS is NOT a hard allowlist (the chart comment is wrong): it adds tools on top of `toolsets`, and an
+  #   empty `toolsets` means 9 default groups. Hence one small toolset (tags), the rest by name, and a deny regex for
+  #   the extras. discover_tools is always listed unless denied; it lets the model enable more groups at run time.
+  # - The server does not check the list at call time, but Holmes only calls tools the server listed.
+  # - The read-only set also has CI/CD variables, job artifacts and webhooks: not listed here, and a Reporter token
+  #   cannot read variables or webhooks anyway.
+  # - npx resolves the package's `^` dependency ranges (no shrinkwrap) at every pod start: the pod needs
+  #   registry.npmjs.org and may get newer dependencies after a restart. Pilot only: bake an image later.
+  # - No jq: files and diffs come back whole, and Holmes drops a result over 25000 tokens. The diff between two minor
+  #   versions of one service was 70 KB, the commit list of the same range 5 KB, hence the "commits first" rule below.
+  # Token: GITLAB_API_TOKEN in prod/ops/holmesgpt (Secret holmes-llm), a read-only access token with read_api,
+  # read_repository, read_registry and self_rotate, and an expiry date.
+  # It sees every project its owner sees. holmes-llm is also loaded whole into the holmes container env, so
+  # the holmes bash tool can read this token, like the other keys (see values/toolsets-builtin.yaml).
+  # The repository map in llmInstructions is an example of the facts the model needs (group layout, image -> repo,
+  # tag -> git ref): replace it with your own and check it against the images that actually run.
+  # 2026-10-21: project_id was asked for as a URL-encoded path, but list_tags (and get_project) encode it again
+  # (index.js listTags: encodeURIComponent without the decodeURIComponent the other tools do), so an encoded path
+  # got "404 Project Not Found" 5 times in 2 benchmark runs; plain paths worked in every tool that got one. A guessed
+  # ref main on a repo whose default branch is master failed twice.
+  # Never write double braces or brace-percent in the instructions.
+  gitlabMcp:
+    enabled: true
+    auth:
+      secretName: holmes-llm
+      secretKey: GITLAB_API_TOKEN
+    config:
+      apiUrl: https://gitlab.com/api/v4
+      readOnly: true
+      usePipeline: false               # true adds every pipeline tool; the read ones are listed below
+      toolsets: "tags"                 # list_tags, get_tag (get_tag_signature denied)
+      tools: >-
+        whoami,get_project,list_group_projects,search_repositories,get_repository_tree,get_file_contents,get_file_blame,
+        list_commits,get_commit,get_commit_diff,get_branch_diffs,list_branches,get_branch,
+        search_group_code,search_project_code,list_merge_requests,get_merge_request,
+        list_pipelines,list_pipeline_jobs,get_pipeline_job_output
+    additionalEnvVars:
+      # Under 200 characters and no quantifier after a group, or the server silently ignores it.
+      - {name: GITLAB_DENIED_TOOLS_REGEX, value: "^(discover_tools|get_tag_signature)$"}
+      # GMT+7 like Slack (2026-10-19). The Alpine image has no zoneinfo: Node (its own ICU data) follows TZ, the shell
+      # stays UTC. GitLab API times keep their own offset.
+      - {name: TZ, value: Asia/Ho_Chi_Minh}
+    networkPolicy:
+      enabled: true                    # default true; effective only once the CNI enforces NetworkPolicy
+    nodeSelector:
+      sre-agent: "true"
+    tolerations:
+      - {key: sre-agent, operator: Equal, value: "true", effect: NoSchedule}
+    llmInstructions: |
+      GitLab: gitlab.com, top group example-org (id 1000000), one subgroup per product area. Read only: never offer
+      to create branches, MRs, issues or commits; write a fix as a suggestion in the answer.
+      Use it for two questions: what changed in the version that runs, and where in the code an error comes from.
+      Find what runs and when it rolled out with the kubernetes MCP first; GitLab then shows what is in that version.
+      Omit optional parameters you do not need; never pass null or "null". project_id is the numeric id or the
+      plain path (example-org/GROUP/REPO), never URL-encoded: list_tags and get_project answer 404 Project Not Found
+      to example-org%2FGROUP%2FREPO. Leave ref out for the default branch instead of guessing main or master.
+      GitLab times carry +07:00 or Z: convert to UTC.
+
+      From a workload to its repository
+      - Image registry.gitlab.com/example-org/GROUP/REPO[/SUB][:TAG] is project example-org/GROUP/REPO. If the
+        whole path is not a project, drop the last segment (an image can sit under a sub-path of its project). If no
+        project matches (the repo was deleted or renamed), say so instead of guessing another repo.
+      - The namespace is usually the group (namespace shop -> group shop); when it is not, the image decides.
+      - Read the repo from the image, not from the workload name: a test or performance copy of a workload can run
+        another repo's image, and several workloads can share one repo (shop-worker-consumer and shop-worker-cron-N
+        -> shop/shop-worker).
+      - Third-party images (Elasticsearch, Sentry, Redis, Kong, ...) have no repo here.
+
+      From the image tag to a git ref
+      - 8 hex characters (shop-worker:1a2b3c4d): a commit short SHA; use it as ref or sha.
+      - X.Y.Z: git tag X.Y.Z or vX.Y.Z. If CI tags each environment's build with its own suffix, the plain tag can
+        be another commit than the prod build: list_tags with search X.Y.Z shows every variant; use the one built for
+        prod and say which. Other names are git tags as they are. latest: the version is unknown; use commits by date.
+      - The previous version and the rollout time come from the workload's ReplicaSets (kubernetes MCP: the image and
+        creationTimestamp of each). A GitOps repo can pin an older tag than the live one when CI or an image updater
+        changes the image outside git: trust the live image.
+      - A tag that every environment builds (:SHORT_SHA) is overwritten by a later build of the same commit for
+        another environment: the tag does not prove which build runs.
+
+      Build and config
+      - Prod config files can live in the app repo (k8s/prod-CLUSTER/), copied to the cluster's GitOps repo by CI.
+        ConfigMaps cannot be read in the clusters, so read the config file at the deployed ref instead.
+      - A service that pulls a shared library at build time without a pinned version can change with no commit in its
+        own repo: check the library's commits before the build time.
+      - Database migrations and other one-off jobs that run in CI show up in list_pipelines.
+
+      Repositories by group (a Sentry project has the workload's name)
+      - Product groups match the namespaces, for example shop (shop-api, shop-worker, web-app), pay
+        (pay-gateways, pay-webhooks) and data (data-worker, Kafka stream jobs). Shared libraries sit next to the
+        services that use them (names ending in -common).
+      - gitops: one GitOps repo per cluster, example-org/gitops/CLUSTER (layout apps/NAMESPACE/APP). Look there for
+        replica, resource, env and Ingress changes that no app repo explains. The Terraform repos of the AWS side
+        live in group infra.
+
+      How to look
+      - What changed between two versions: list_commits with ref_name "OLD..NEW" (titles, authors, dates; small),
+        then get_commit_diff only on the commits that matter. get_branch_diffs(from, to) returns every file whole and
+        can exceed the result limit: pass excluded_file_patterns, for example ["^k8s/(dev|staging)-", "lock"].
+      - Code that logs a message or throws: search_group_code with group_id "example-org" (or a subgroup such as
+        example-org/shop) and a fixed part of the text, not ids, numbers or names. Search covers default branches
+        only, which can be ahead of prod: confirm with get_file_contents at the deployed ref.
+      - Files come back whole: find the path first (search or get_repository_tree), then read one file at a time.
+      - Who changed a line and when: get_file_blame with range_start and range_end.
+      - Build, deploy and migration runs: list_pipelines (ref = the tag), list_pipeline_jobs,
+        get_pipeline_job_output with limit 200.
+      - In the answer, name the repo, ref, file and line you read, and say when you read a default branch instead
+        of the deployed ref.

@@ -1,0 +1,35 @@
+# Slack app for holmes-slackbot (README.md, "Slack app"). Not applied by ArgoCD.
+# New app: https://api.slack.com/apps -> Create New App -> From a manifest. Existing app: the app's
+# App Manifest page; replace only oauth_config.scopes and settings.event_subscriptions, keep its names.
+# message.channels and message.groups bring the new messages of the channels the bot is in; the bot acts only on
+# WATCH_CHANNEL_IDS (for example #sre-agent-playground). Adding an event under scopes the app already has
+# needs no reinstall.
+_metadata:
+  major_version: 1
+display_information:
+  name: HolmesGPT
+  description: Answers questions about production in Slack threads with HolmesGPT when @mentioned
+  background_color: "#1f3a4d"
+features:
+  bot_user:
+    display_name: holmes
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read   # app_mention event
+      - channels:history    # conversations.replies: read the thread in public channels
+      - groups:history      # the same in private channels
+      - chat:write          # replies, and the ephemeral notes only the asker sees
+      - reactions:write     # :eyes: / :white_check_mark: / :warning: on the question
+settings:
+  event_subscriptions:
+    bot_events:
+      - app_mention
+      - message.channels    # new threads in public watched channels
+      - message.groups      # the same in private ones
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false

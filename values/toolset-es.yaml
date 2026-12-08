@@ -1,0 +1,206 @@
+# holmesgpt values: toolset platform-es-frozen, prd Elasticsearch logs (code: ../es/es_tools.py). Merged with ../values.yaml through kustomization.yaml (additionalValuesFiles).
+toolsets:
+  # Custom toolset: both ES clusters (7.10) freeze older indices (after a day to a few weeks, depending on the
+  # index), which a search skips unless it passes ignore_throttled=false. The platform-wide conventions are in
+  # conventions.yaml. Indices, fields and retention below should be checked against the live clusters when they change.
+  # The tools run es/es_tools.py (ConfigMap holmes-es-tools) in the holmes container and print a few
+  # lines, never raw hits: those can reach hundreds of thousands of characters, and one Kong document is about
+  # 1,700 tokens. Parameters are declared, so optional ones can be left out (inferred ones are all
+  # required). Holmes shlex-quotes the values, so keep {{ param }} bare; an unused one renders as
+  # nothing, hence the `or` defaults.
+  # A count or search of container logs that matches nothing says which namespaces have labelled lines then and how
+  # many lines have no pod metadata (es_tools.py shipped): in benchmark runs, pod filters that matched nothing (a
+  # window older than the index keeps, or lines without kubernetes.* fields) were retried again and again.
+  # A Kong-log query that matches nothing says whether the index holds any request in the window and, if not, its
+  # newest row and where else the requests are (es_tools.py kong_gap, one sorted search): when a log pipeline
+  # stopped, http_errors printed "0 requests in the window" and the run had to guess why. shop-tracking-events is
+  # listed because the web 499 alert counts it: its count is what pins that alert's window, while Kong's 499s
+  # exist in every window.
+  # The instructions are Jinja-rendered: never write double braces or brace-percent in them.
+  platform-es-frozen:
+    description: "prd Elasticsearch 7.10 logs (core, support): counts, rows, stats and fields, hot and frozen indices."
+    llm_instructions: |
+      Elasticsearch. For failing HTTP requests (5xx, 499, an uptime-monitor alert) call http_errors first: one call gives
+      the services, hosts, minutes, senders and upstream latency. Every es_* tool reads hot and frozen indices. Count first (es_count_including_frozen), then
+      fetch a few rows (es_search_including_frozen; fields prints chosen fields). es_stats gives percentiles or
+      distinct counts; es_fields lists fields beyond the ones below.
+      - es core, logs-k8s-*: prod-core container logs, kept about a week. Some lines can lack the kubernetes.*
+        fields (the log shipper lost the pod metadata), so a namespace or pod filter misses them: find those by
+        a text only that service writes, with NOT _exists_:kubernetes.namespace_name. A count or search that matches
+        nothing says which namespaces have labelled lines then and how many lines have none. The prod-core
+        ingress-nginx controller (namespace ops, pods ingress-nginx-controller-*) is shipped.
+      - es core, logs-kong: raw Kong access log of prod-core and prod-web together; web rows arrive
+        through uReplicator (topic logs-kong). Most rows are web traffic, the tracking host track.example.net
+        (shop-tracking) above all; core services include shop-api and shop-portal. Route names do not always tell
+        the cluster: tell it from the service. Up to a few million documents per hour.
+      - es core, kong-web-log: the prod-web rows of logs-kong without OPTIONS, flattened by the data
+        pipeline (Kafka topic kong-web-log on core, read by Logstash group kong-web-log and by data-worker). Fields:
+        domain, service, request_method, request_url_path, response_status, latency_request, latency_proxy,
+        latency_kong, country, ua_app, ua_os, ua_dev_*. Group by domain.keyword, service.keyword,
+        country.keyword, ua_app.keyword, ua_os.keyword or request_url_path.keyword. response_status and latency_*
+        are text here: filter a status with response_status:5* (or a range, which works for 3-digit codes), and
+        take latency percentiles from latencies.* in logs-kong. Kept longer than logs-kong. These are the same
+        requests as the web part of logs-kong, so never add counts from both. Use it for web traffic older
+        than logs-kong keeps, countries and parsed user agents.
+      - es support, logs-k8s-*: container logs of prod-web (kubernetes.host.keyword:ip-10-30-*) and
+        prod-support (ip-10-40-*). Namespaces such as kong, ops and kube-system exist in both: filter by host.
+      - es support, logs-kong: Kong access log of prod-web. The web rows of core
+        logs-kong come through uReplicator and can stop or lag: when core holds no request in a window, use
+        this one (the es tools say so when a Kong log is empty).
+      - es support, logs-kong-support: Kong access log of prod-support (hosts under example.org).
+      - Container log fields: kubernetes.namespace_name.keyword, kubernetes.pod_name.keyword,
+        kubernetes.container_name.keyword, kubernetes.app_name.keyword, kubernetes.host.keyword, @timestamp;
+        the text is in message or log, which cannot be grouped.
+      - Kong log fields: request.method.keyword, request.headers.host.keyword, request.uri.keyword,
+        route.name.keyword, service.name.keyword, response.status, latencies.request, latencies.proxy and
+        latencies.kong (ms), client_ip.keyword. OPTIONS rows are CORS preflight that Kong answers itself; on
+        the tracking host they can be half of all rows.
+      - Where a Kong 5xx came from: latencies.proxy -1 = Kong answered itself; a 502 or 503 within a few ms = the
+        upstream refused at once (ingress-nginx logs Service "ns/name" does not have any active Endpoint when no
+        pod of the service is ready); a 504 at a round latencies.proxy such as 15,000 = the upstream timed out.
+      - The es_* tools take the time range as start and end, in UTC or with +07:00; keep it out of query. They print
+        times in ICT. Name the field in query
+        (request.headers.user-agent:*bot*) and quote values with / or : (request.uri.keyword:"/api/orders").
+        A count filtered to one host or status takes under a second even over 7 days; a count grouped over all
+        Kong rows takes a few seconds per hour of data, so keep those to a few hours.
+      - es core, shop-tracking-events: web tracking events from browsers (shop-tracking), time in @timestamp. A failed
+        web request is event.keyword:access-error with its HTTP status in response_status. The web
+        access alert ("Web <status>: `N` requests from <start> to <end>", e.g. Web 499) counts the
+        documents with that response_status AND event.keyword:access-error here over its 3 minutes.
+      - Other indices (e.g. shop-*, pay-*) hold business or analytics documents, not logs.
+    tools:
+      - name: es_count_including_frozen
+        description: >-
+          Count prd Elasticsearch log documents in a time range (hot and frozen indices alike), optionally
+          grouped by a field (top 15 values) and/or over time. Empty time buckets print 0, so a gap in the
+          logs shows. A few lines of text: use it before fetching rows.
+        parameters:
+          es: &es_es
+            type: string
+            enum: [core, support]
+            description: Elasticsearch cluster.
+          index: &es_index
+            type: string
+            description: logs-k8s-* or logs-kong on either cluster; kong-web-log or shop-tracking-events on core; logs-kong-support on support.
+          start: &es_start
+            type: string
+            description: UTC start or one with +07:00, e.g. 2026-01-15T03:30:00Z, 2026-01-15T10:30:00+07:00 or now-2h.
+          end: &es_end
+            type: string
+            description: UTC end (exclusive) or one with +07:00, e.g. 2026-01-15T04:30:00Z or now.
+          query: &es_query
+            type: string
+            required: false
+            description: >-
+              Lucene conditions without the time range, e.g. response.status:>=500 AND
+              request.headers.host.keyword:app.example.com. Terms without an operator must all match. Name
+              the field: a bare word searches only message and log (container logs) or the uri, host, user
+              agent, route, service and client ip (Kong). Quote values with / or :, e.g.
+              request.uri.keyword:"/api/orders".
+          group_by:
+            type: string
+            required: false
+            description: A keyword or numeric field, e.g. response.status or kubernetes.pod_name.keyword.
+          interval:
+            type: string
+            required: false
+            description: Time bucket such as 1m, 15m or 1h; raised to fit 60 buckets.
+        command: python3 /etc/holmes/es-tools/es_tools.py count {{ es }} {{ index }} {{ start }} {{ end }} {{ group_by or "none" }} {{ interval or "none" }} {{ query or "'*'" }}
+      - name: es_search_including_frozen
+        description: >-
+          Return up to size matching log documents (hot and frozen indices), one compact line each, newest
+          first unless order is oldest. Kong lines: method host uri status latency upstream route service;
+          latency is the total and upstream the time in the service, in ms; upstream -1 means Kong answered
+          itself (CORS preflight, rate limit). Container lines: cluster namespace/pod | message, cut at 400
+          characters.
+        parameters:
+          es: *es_es
+          index: *es_index
+          start: *es_start
+          end: *es_end
+          query: *es_query
+          size:
+            type: integer
+            required: false
+            description: Rows to return, 1 to 50 (default 20).
+          fields:
+            type: string
+            required: false
+            description: >-
+              Up to 8 comma-separated fields to print instead of the default line, e.g.
+              request.headers.user-agent,client_ip,response.status.
+          order:
+            type: string
+            required: false
+            enum: [newest, oldest]
+            description: newest first (default) or oldest first.
+        command: python3 /etc/holmes/es-tools/es_tools.py search {{ es }} {{ index }} {{ start }} {{ end }} {{ size or "20" }} {{ query or "'*'" }} {{ fields or "''" }} {{ order or "newest" }}
+      - name: es_stats
+        description: >-
+          Percentiles (p50, p95, p99), max and average of a numeric field, or the number of distinct values
+          of a keyword field, over prd Elasticsearch logs (hot and frozen indices), overall and per value of
+          group_by (top 10). E.g. latencies.request per route.name.keyword, or distinct client_ip.keyword.
+          For Kong latency add NOT request.method.keyword:OPTIONS to query (CORS preflight that Kong answers
+          in about 1 ms), and latencies.proxy:>=0 for the time in the service (-1 when Kong answered itself).
+        parameters:
+          es: *es_es
+          index: *es_index
+          start: *es_start
+          end: *es_end
+          field:
+            type: string
+            description: A numeric field for percentiles or a keyword field for distinct values, e.g. latencies.request.
+          group_by:
+            type: string
+            required: false
+            description: A keyword field, e.g. route.name.keyword or kubernetes.pod_name.keyword.
+          query: *es_query
+        command: python3 /etc/holmes/es-tools/es_tools.py stats {{ es }} {{ index }} {{ start }} {{ end }} {{ field }} {{ group_by or "none" }} {{ query or "'*'" }}
+      - name: es_fields
+        description: >-
+          List the fields of a prd Elasticsearch index with their types, read from its newest index only
+          (one name can stand for hundreds of indices). At most 120 lines.
+        parameters:
+          es: *es_es
+          index: *es_index
+          contains:
+            type: string
+            required: false
+            description: Part of a field name to keep, e.g. agent or latenc; several separated by commas.
+        command: python3 /etc/holmes/es-tools/es_tools.py fields {{ es }} {{ index }} {{ contains or "''" }}
+      # Why: benchmark incidents took many es_count calls that changed only group_by, and 499 answers needed a
+      # user-agent split to tell crawlers from real users.
+      - name: http_errors
+        description: >-
+          The failing requests of a window on a Kong access log, in one search: errors per minute against all requests,
+          by status, service (with its codes and first and last minute), host and route; who sent them, from the user
+          agent (browsers are real people, including in-app browsers; crawlers, monitors and scripts are not); and how
+          the upstream answered (p50 and p95, Kong answering itself, refusals within 100 ms, timeouts at a round
+          value). At most 6 hours. Times in ICT.
+        parameters:
+          es: *es_es
+          index:
+            type: string
+            required: false
+            description: >-
+              logs-kong (default; on core it holds prod-core and prod-web, on support prod-web only) or
+              logs-kong-support (prod-support, on support).
+          start: *es_start
+          end: *es_end
+          status:
+            type: string
+            required: false
+            description: 5xx (default), 4xx, one code such as 499 or 503, codes such as 502,503,504, or all.
+          host:
+            type: string
+            required: false
+            description: Exact host, e.g. app.example.com.
+          service:
+            type: string
+            required: false
+            description: Exact Kong service name, e.g. shop-portal; * for a prefix, e.g. web-*.
+          query:
+            type: string
+            required: false
+            description: More Lucene conditions, e.g. request.uri.keyword:"/checkout".
+        command: python3 /etc/holmes/es-tools/es_tools.py errors {{ es }} {{ index or "logs-kong" }} {{ start }} {{ end }} {{ status or "5xx" }} {{ host or "none" }} {{ service or "none" }} {{ query or "'*'" }}

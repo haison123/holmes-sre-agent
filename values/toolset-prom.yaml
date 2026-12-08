@@ -1,0 +1,165 @@
+# holmesgpt values: toolset platform-prometheus, PromQL on the three prd Prometheus servers (code: ../prom/).
+# Merged with ../values.yaml through kustomization.yaml (additionalValuesFiles).
+# Replaces the built-in prometheus/metrics toolset (benchmark step 2.1, doc/benchmark/README.md), which the
+# benchmark found to be the main source of tool errors and context:
+# - its raw JSON with unix seconds was most of the tool output; this prints a small fraction of it;
+# - its instant query had no time parameter, so the model wrote @ T, which older Prometheus versions cannot parse
+#   and newer ones refuse after a parenthesis;
+# - an empty result said only "no result". This tool names the usual causes: a wrong label (instance of
+#   container_* is the node name), a resource the pods do not request, a target that stopped reporting.
+# Instant and range queries, label lookups and the no-data checks go to the Prometheus HTTP API; a check makes at most
+# 24 small lookups, one at a time.
+# node_health and workload_health (../prom/health.py) gather in one call what the incident skill asked for in about
+# ten PromQL queries; most wrong-label guesses in the benchmark were the node label of node_* and container_* series.
+# The instructions are Jinja-rendered: never write double braces or brace-percent in them.
+toolsets:
+  platform-prometheus:
+    description: "prd Prometheus (core, web, support): PromQL results in ICT with units, metric and label lookup, alert rules."
+    llm_instructions: |
+      Prometheus (toolset platform-prometheus): prom_query runs PromQL, prom_series looks up metric names and label
+      values, prom_rules shows alert rules.
+      - Instances: core for prod-core, APAC Kafka and uReplicator (30 days); web for prod-web and US Kafka
+        (15 days); support for prod-support and its Kafka (2 days). Each has kube_* and container_* of its cluster,
+        kminion_* of its Kafka and kong_* of its Kong (core kong_http_status, the others kong_http_requests_total).
+      - Pass times in UTC or with +07:00 (2026-01-15T10:30:00+07:00): time for one moment, start and end for a
+        timeline. Never write @ in a query. Results give every time in ICT: quote them as printed, with their date.
+      - An empty result comes with its reason: no such metric (with similar names), a filter that matches nothing
+        (with the values that exist), or series that stopped before the time (with their last sample). Act on it
+        instead of retrying the same query.
+      - For a pasted Alertmanager alert, read its rule with prom_rules, then query the rule's expression around the
+        alert time.
+      - At most 30 series print, largest first; aggregate with sum by or topk when a query can return more. rate and
+        increase need at least 4 scrapes in their range: use [5m] when unsure.
+      - Latency from a histogram: rate(x_sum[5m]) / rate(x_count[5m]), per series rather than one global average.
+      - Never state a value you have not seen in a result.
+      - For a node or a workload in an incident, call node_health or workload_health before writing PromQL for it.
+    tools:
+      - name: prom_query
+        description: >-
+          Run PromQL on a prd Prometheus. Without start: an instant query at time (default now). With start: a range
+          query from start to end (default now) at step (default about 180 points, at least 1m). Prints the labels
+          every series shares once, then one line per series with its own labels and its value; for a range, its min,
+          max and last with their times, when it starts or stops, its gaps, and its points (only the changes for a
+          series that rarely changes). Times in ICT, bytes in KiB/MiB/GiB. At most limit series, largest first. An
+          empty result says why.
+        parameters:
+          prometheus:
+            type: string
+            enum: [core, web, support]
+            description: "core: prod-core, APAC Kafka, uReplicator. web: prod-web, US Kafka. support: prod-support and its Kafka."
+          query:
+            type: string
+            description: PromQL, e.g. sum by (pod) (container_memory_working_set_bytes{namespace="cs", container!=""}). No @.
+          time:
+            type: string
+            required: false
+            description: >-
+              UTC moment of an instant query, e.g. 2026-01-15T03:30:00Z or now-3h; default now. Pods and nodes that are
+              gone now still show at a past time.
+          start:
+            type: string
+            required: false
+            description: UTC start of a range query, e.g. 2026-01-15T03:00:00Z or now-6h.
+          end:
+            type: string
+            required: false
+            description: UTC end of the range, e.g. 2026-01-15T03:45:00Z; default now.
+          step:
+            type: string
+            required: false
+            description: Range step such as 1m, 5m or 1h; default about 180 points over the range.
+          limit:
+            type: integer
+            required: false
+            description: Series to print, largest first; default 30, at most 100.
+        command: python3 /etc/holmes/prom-tools/prom_tools.py query {{ prometheus }} {{ query }} {{ time or "none" }} {{ start or "none" }} {{ end or "none" }} {{ step or "none" }} {{ limit or "none" }}
+      - name: node_health
+        description: >-
+          One node of a prd cluster over a window, in one call: instance type, spot or on-demand, nodegroup, when it
+          joined or left; its conditions and cordon as time ranges; MemAvailable, load, CPU and free disk from
+          node-exporter with the times of their extremes and when it stopped reporting; at its worst moment, the
+          memory its pods request against what they use; its pods by memory with request, use, peak and limit; and the
+          pods that were new, restarted (with the reason) or failed. Times in ICT.
+        parameters:
+          cluster:
+            type: string
+            enum: [prod-core, prod-web, prod-support]
+            description: The node's cluster.
+          node:
+            type: string
+            description: Node name, e.g. ip-10-0-1-23 or ip-10-0-1-23.ap-southeast-1.compute.internal, or its IP.
+          start:
+            type: string
+            required: false
+            description: UTC or with +07:00, e.g. 2026-01-15T10:00:00+07:00; default an hour before end. At most 12 hours.
+          end:
+            type: string
+            required: false
+            description: UTC or with +07:00; default now.
+        command: python3 /etc/holmes/prom-tools/health.py node {{ cluster }} {{ node }} {{ start or "none" }} {{ end or "none" }}
+      - name: workload_health
+        description: >-
+          One Deployment, StatefulSet or DaemonSet of a prd cluster over a window, in one call: desired and available
+          replicas over time; its versions (ReplicaSets and image tags); each pod with its node, when it started or went,
+          when it was not ready, restarts with their reason, memory and CPU against request and limit (a version with
+          many pods is summarized); a new version's pod against the old version's pod at the same age; and the state
+          now. Times in ICT.
+        parameters:
+          cluster:
+            type: string
+            enum: [prod-core, prod-web, prod-support]
+            description: The workload's cluster.
+          workload:
+            type: string
+            description: Workload name, e.g. shop-api, or namespace/name (shop/shop-api) when the name is not unique.
+          start:
+            type: string
+            required: false
+            description: UTC or with +07:00; default an hour before end. At most 12 hours.
+          end:
+            type: string
+            required: false
+            description: UTC or with +07:00; default now.
+        command: python3 /etc/holmes/prom-tools/health.py workload {{ cluster }} {{ workload }} {{ start or "none" }} {{ end or "none" }}
+      - name: prom_series
+        description: >-
+          Look up names before writing a query. A word or a regex (kong_, kafka.*lag) lists the metric names that
+          contain it, with type and help. A metric name or a selector (kube_pod_info{namespace="cs"}) gives its
+          series count and each label with its number of values and examples, over the last hour or start to end (at
+          most 3 days); label lists every value of one label.
+        parameters:
+          prometheus:
+            type: string
+            enum: [core, web, support]
+            description: The Prometheus to look in.
+          match:
+            type: string
+            description: A word or regex over metric names, a metric name, or a selector such as kube_node_info{node=~"ip-10-0-1.*"}.
+          start:
+            type: string
+            required: false
+            description: UTC start of the window, e.g. 2026-01-15T02:30:00Z; default an hour before end.
+          end:
+            type: string
+            required: false
+            description: UTC end of the window; default now.
+          label:
+            type: string
+            required: false
+            description: A label whose values to list in full, e.g. group_id or pod.
+        command: python3 /etc/holmes/prom-tools/prom_tools.py series {{ prometheus }} {{ match }} {{ start or "none" }} {{ end or "none" }} {{ label or "none" }}
+      - name: prom_rules
+        description: >-
+          Alerting rules of a prd Prometheus. With name (part of the alert name, any case): each matching rule's
+          expression, duration, labels, annotations and its alerts. Without name: every alert firing or pending now,
+          with its labels and since when.
+        parameters:
+          prometheus:
+            type: string
+            enum: [core, web, support]
+            description: The Prometheus whose rules to read; an alert's source says which.
+          name:
+            type: string
+            required: false
+            description: Part of the alert name, e.g. KafkaConsumerGroupLagHigh or lag.
+        command: python3 /etc/holmes/prom-tools/prom_tools.py rules {{ prometheus }} {{ name or "none" }}

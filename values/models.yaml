@@ -1,0 +1,45 @@
+# holmesgpt values: LLM models (modelList). Merged with ../values.yaml through kustomization.yaml (additionalValuesFiles).
+modelList:
+  # DeepSeek API (api-docs.deepseek.com, checked 2026-10-12): deepseek-flash = DeepSeek-V4.1-Flash,
+  # deepseek-v4-pro = DeepSeek-V4-Pro-0813. Both: 1M context, tool calls, thinking mode on by default.
+  # - thinking enabled explicitly: with tools in the request, DeepSeek returns 400 unless every
+  #   earlier assistant message carries reasoning_content. Holmes keeps it in the history, and
+  #   LiteLLM 1.89.0 fills any missing one only when thinking={"type": "enabled"} is passed.
+  # - max_context_size 262144 caps Holmes' window (compaction point, tool-result budget) at the
+  #   pilot's previous size instead of 1M, to bound per-turn input and latency.
+  # - max_tokens 32768: the answer and the reasoning share this budget.
+  deepseek-flash:
+    model: deepseek/deepseek-flash                               # default since 2026-10-19 (server, Slack bot, holmes-chat)
+    # Phase 0 benchmark 2026-10-19 (doc/benchmark/README.md), 4 incidents: root-cause score 92, median
+    # 3:30, about $0.13 a run (DeepSeek balance); deepseek-pro 91, 5:32, about $0.37.
+    api_key: "{{ env.DEEPSEEK_API_KEY }}"
+    thinking: {type: enabled}
+    max_tokens: 32768
+    custom_args:
+      max_context_size: 262144
+  deepseek-pro:
+    model: deepseek/deepseek-v4-pro                              # default 2026-10-18 to 19; "pro:" in Slack, -m in holmes-chat
+    # Same raw Slack paste of a 503 alert from two days earlier: pro noticed the weekday and found the node RAM
+    # exhaustion ($0.28, 316 s); flash queried the wrong day, or blamed disk once given the day.
+    api_key: "{{ env.DEEPSEEK_API_KEY }}"
+    thinking: {type: enabled}
+    max_tokens: 32768
+    custom_args:
+      max_context_size: 262144
+
+  # deepseek-pro-low (reasoning_effort low, 2026-10-19) was removed after the Phase 0 benchmark: slower than pro
+  # (median 7:02 against 5:32), score 69, one run over 20 minutes, and more reasoning tokens than pro, not fewer.
+
+  # Free OpenRouter models with tool calling (checked 2026-10-11 via openrouter.ai/api/v1/models).
+  # Free endpoints are rate-limited (about 50 requests/day without credits) and providers may log
+  # prompts. Fallback only.
+  or-nemotron:
+    model: openrouter/nvidia/nemotron-3-ultra-550b-a55b:free   # 1M context, 65K output, tools + tool_choice
+    api_key: "{{ env.OPENROUTER_API_KEY }}"
+    custom_args:
+      max_context_size: 262144         # cap the window; not in the LiteLLM registry
+  or-gemma:
+    model: openrouter/google/gemma-4-31b-it:free                # 262K context, 32K output
+    api_key: "{{ env.OPENROUTER_API_KEY }}"
+    custom_args:
+      max_context_size: 262144

@@ -1,0 +1,30 @@
+# holmesgpt values: skill repos synced into the holmes pod (chart 0.43.0 skillRepos). Merged with ../values.yaml through
+# kustomization.yaml (additionalValuesFiles). skillRepos is a list, so it lives only in this file.
+# Added 2026-11-05 for 0.18.0. Holmes clones each repo at start and pulls it every
+# TOOLSET_STATUS_REFRESH_INTERVAL_SECONDS (300) on its toolset-refresh thread: git fetch --depth 1, then on a new commit
+# a new worktree and an atomic flip of /var/holmes/skill-repos/<name>/current. No LLM call, no restart. The whole repo
+# is checked out, but only the SKILL.md directories under subPath join the skill catalog.
+# holmes-sre-skills holds:
+# - skills/rca-draft: the skill behind Slack "@sre-agent CREATE RCA" (holmes-slackbot drafts an RCA from a thread and
+#   opens an MR with it);
+# - rca/**: the reviewed RCA records, read by the platform-rca tools (values/toolset-rca.yaml) from
+#   /var/holmes/skill-repos/holmes-sre-skills/current/rca. They are not skills.
+# - skills/incident-analysis, kafka-consumer-lag, kafka-service-flow: moved here from inline customSkills
+#   (values/skill-*.yaml) on 2026-11-05 for 0.19.0 (every skill in one place, a change live without a
+#   sync or a restart). Their history continues in skills/<name>/HISTORY.md of that repo. Holmes 0.43.0 rebuilds the
+#   catalog on every request and fetch_skill rereads the file, so a merged change is live within one pull (~5 min).
+#   A skill that calls a new tool needs this app synced first.
+# Token: GITLAB_API_TOKEN of Secret holmes-llm, the read-only PAT the GitLab MCP already uses (read_repository among
+# its scopes); the chart passes it as env SKILL_REPO_TOKEN_0. The holmes bash tool can read that env, like the
+# other keys of holmes-llm (README, accepted risks). The write token of the CREATE RCA flow stays in Secret
+# holmes-slackbot only.
+skillRepos:
+  - name: holmes-sre-skills
+    url: https://gitlab.com/example-org/sre/holmes-sre-skills.git
+    branch: main
+    subPath: skills
+    username: oauth2
+    tokenSecret:
+      name: holmes-llm
+      key: GITLAB_API_TOKEN
+skillReposVolumeSize: 256Mi    # the repo is Markdown; Holmes keeps about two checkouts

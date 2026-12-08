@@ -1,0 +1,64 @@
+# holmesgpt values: toolset platform-rca, past RCAs of prd incidents (code: ../rca/rca_tools.py).
+# Merged with ../values.yaml through kustomization.yaml (additionalValuesFiles).
+# Added 2026-11-05 for 0.18.0, requested by the team: keep the resolved RCAs for the agent to refer to, and have it say
+# which past RCA an answer relies on, to raise trust. Holmes keeps nothing between investigations, so an incident that
+# comes back was investigated from scratch, hypotheses already ruled out included. The records live in the GitLab repo
+# example-org/sre/holmes-sre-skills under rca/, one Markdown file each, and reach the pod through skillRepos
+# (values/skill-repos.yaml): a fresh checkout every 5 minutes, no restart. A record gets there only through a reviewed
+# MR (Slack "@sre-agent CREATE RCA" drafts one; the repo's CI refuses to merge status: draft).
+# Records are not skills: the catalog would grow with every incident, and fetch_skill tells the model to follow the
+# fetched text step by step. A search tool keeps them out of the prompt until they match.
+# The main risk is anchoring, an answer pulled toward a past cause that only looks alike; hence the cutoff on before,
+# the confirm checks and the rule that a precedent does not raise the confidence by itself.
+# The instructions are Jinja-rendered: never write double braces or brace-percent in them.
+toolsets:
+  platform-rca:
+    description: "Past RCAs of prd incidents, reviewed by people: search them by alert, service and symptom, read one."
+    llm_instructions: |
+      Past RCAs (toolset platform-rca): incidents already investigated and reviewed, with how each was confirmed and
+      what it is easily confused with.
+      - For an alert or an incident question, call rca_search in the first turn, together with the other first
+        calls: query = the alert name, services, hosts, status codes, topics or symptoms; before = the incident time
+        T you pinned (with +07:00 or in UTC), never now for a past incident.
+      - A past RCA is a hypothesis, not the answer. Run its Confirm checks on this incident's data in the next turn.
+        It matches only when they show the same pattern: the same failing layer and the same order of first minutes.
+      - A match never raises the confidence by itself: "high" still needs two independent signals from this
+        incident's data.
+      - While investigating, use only the records rca_search prints: never look one up another way (rca_get of an
+        id it did not print, a GitLab search or file read in holmes-sre-skills). It leaves out on purpose the records
+        that start after T-30m, this incident's own included, so a record found another way is the answer key, not
+        evidence. rca_get by a Slack thread link is for CREATE RCA.
+      - In the answer, cite only an id and a link that rca_search or rca_get printed, never one from memory. Name a
+        record as the precedent only when more than half of its checks matched; one that looked alike but failed
+        them belongs under "Ruled out", with the number that rules it out, never on the precedent line. A record
+        marked NOT VERIFIED is weaker evidence: say so if you cite it.
+    tools:
+      - name: rca_search
+        description: >-
+          Search the past RCAs of prd incidents (reviewed records in example-org/sre/holmes-sre-skills) for ones like this
+          incident: at most 3, each with its date, cluster, trigger, root cause, the checks that confirm it, what it
+          is easily confused with, and its link. Records that started at T-30m or later are left out. Under a second.
+        parameters:
+          query:
+            type: string
+            description: >-
+              Words a matching record would hold: alert name, services, hosts, status codes, topics, index or metric
+              names, symptoms, e.g. "<alert name> <host> 503 <service>" or "<index> log volume <namespace>".
+          before:
+            type: string
+            description: >-
+              The incident time T, e.g. 2026-01-15T10:30:00+07:00 or 2026-01-15T03:30:00Z; now only for an incident
+              that is happening now.
+          cluster:
+            type: string
+            required: false
+            description: prod-core, prod-web or prod-support; ranks that cluster's records first.
+        command: python3 /etc/holmes/rca-tools/rca_tools.py search {{ query }} {{ before }} {{ cluster or "none" }}
+      - name: rca_get
+        description: >-
+          One whole past RCA (up to 8,000 characters) by its id, or by the Slack thread link it was written from.
+        parameters:
+          ref:
+            type: string
+            description: A record id as rca_search printed it (RCA-YYYY-MM-DD-<service>-<symptom>), or a Slack thread link.
+        command: python3 /etc/holmes/rca-tools/rca_tools.py get {{ ref }}

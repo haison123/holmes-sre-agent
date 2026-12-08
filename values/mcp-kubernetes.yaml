@@ -1,0 +1,52 @@
+# holmesgpt values: MCP server kubernetes (multi-cluster, read only). Merged with ../values.yaml through kustomization.yaml (additionalValuesFiles).
+mcpAddons:
+  kubernetes:
+    enabled: true
+    nodeSelector:
+      sre-agent: "true"
+    tolerations:
+      - {key: sre-agent, operator: Equal, value: "true", effect: NoSchedule}
+    llmInstructions: |
+      This MCP server is connected to three production EKS clusters via kubeconfig contexts:
+      prod-core (prod-core-eks, ap-southeast-1), prod-web (prod-web-eks, us-east-1),
+      prod-support (prod-support-eks, us-east-1).
+      Always call configuration_contexts_list first and pass an explicit `context` on every call.
+      Label every finding with the context it came from.
+      Omit optional parameters you do not need; never pass the string "null" (labelSelector "null"
+      matches nothing). Consumer group names are not workload names: find the workload by its pods.
+      Kubernetes events are kept for 1 hour. For older incidents use the kube_* and container_* metrics
+      in Prometheus (core for prod-core, web for prod-web, support for prod-support with
+      2 days only) and the container logs in Elasticsearch.
+      Secret and ConfigMap reads are blocked on purpose; do not retry them.
+    serviceAccount:
+      create: true
+      name: k8s-mcp-sa                 # Pod Identity -> holmesgpt-k8s-mcp-pod-role
+      createClusterRoleBinding: false  # no rights on ops-hub; prod rights come from the access entries
+    config:
+      readOnly: true
+      kubeconfig:
+        secretName: k8s-mcp-kubeconfig # generated in kustomization.yaml from k8s-mcp-kubeconfig.yaml
+        secretKey: kubeconfig
+      extraArgs: ["--kubeconfig", "/etc/kubernetes/kubeconfig", "--cluster-provider", "kubeconfig"]
+      serverConfig: |
+        # Read tools needed for investigations only.
+        enabled_tools = ["configuration_contexts_list", "namespaces_list", "events_list",
+                         "pods_list", "pods_list_in_namespace", "pods_get", "pods_log", "pods_top",
+                         "nodes_top", "resources_list", "resources_get"]
+
+        # Always use the kubeconfig (exec aws-iam-authenticator); never forward a caller's
+        # Authorization header to the prd clusters.
+        cluster_auth_mode = "kubeconfig"
+
+        # Second layer on top of RBAC.
+        [[denied_resources]]
+        group = ""
+        version = "v1"
+        kind = "Secret"
+
+        [[denied_resources]]
+        group = ""
+        version = "v1"
+        kind = "ConfigMap"
+    networkPolicy:
+      enabled: true                    # default false; effective only once the CNI enforces NetworkPolicy

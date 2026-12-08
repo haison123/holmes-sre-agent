@@ -1,0 +1,235 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: holmesgpt
+
+helmCharts:
+  - name: holmes
+    releaseName: holmesgpt
+    namespace: holmesgpt
+    repo: https://robusta-charts.storage.googleapis.com
+    version: 0.43.0               # pinned; upgrade on purpose, then re-run the benchmark
+    valuesFile: values.yaml
+    additionalValuesFiles:        # each file owns its own keys; see the note at the top of values.yaml
+      - values/models.yaml
+      - values/toolsets-builtin.yaml
+      - values/conventions.yaml
+      - values/toolset-es.yaml
+      - values/toolset-topology.yaml
+      - values/toolset-sentry.yaml
+      - values/toolset-changes.yaml
+      - values/toolset-prom.yaml
+      - values/toolset-edge.yaml
+      - values/toolset-rca.yaml
+      - values/skill-repos.yaml
+      - values/mcp-kubernetes.yaml
+      - values/mcp-aws.yaml
+      - values/mcp-gitlab.yaml
+
+resources:
+  - namespace.yaml
+  - externalsecrets.yaml
+  - topology/cronjob.yaml         # Kafka topology scan for the platform-topology toolset
+  - slackbot/                     # holmes-slackbot (source and README in slackbot/)
+
+# The kubeconfig holds no credentials (exec aws-iam-authenticator), so it lives in git.
+# The chart only takes it from a Secret, with a fixed name.
+# Scripts of the Kafka topology scan (CronJob), of the platform-topology tools, of the platform-es-frozen tools, of the
+# platform-changes tool, of the platform-prometheus tools, of the platform-sentry tools, of the platform-edge tools and of
+# the platform-rca tools (holmes pod). No name hash: they
+# read the files at run time, so an update needs no restart.
+configMapGenerator:
+  - name: holmes-topology-tools
+    files:
+      - topology/topology_scan.py
+      - topology/sources.json
+      - topology/topology_lookup.py
+      - topology/find_producers.py
+      - topology/service_topics.py
+    options:
+      disableNameSuffixHash: true
+  - name: holmes-es-tools
+    files:
+      - es/es_tools.py
+    options:
+      disableNameSuffixHash: true
+  - name: holmes-changes-tools
+    files:
+      - changes/changes.py
+    options:
+      disableNameSuffixHash: true
+  - name: holmes-prom-tools
+    files:
+      - prom/prom_tools.py
+      - prom/health.py
+    options:
+      disableNameSuffixHash: true
+  - name: holmes-sentry-tools
+    files:
+      - sentry/sentry_tools.py
+    options:
+      disableNameSuffixHash: true
+  - name: holmes-edge-tools
+    files:
+      - edge/edge_tools.py
+    options:
+      disableNameSuffixHash: true
+  - name: holmes-rca-tools
+    files:
+      - rca/rca_tools.py
+    options:
+      disableNameSuffixHash: true
+
+secretGenerator:
+  - name: k8s-mcp-kubeconfig
+    files:
+      - kubeconfig=k8s-mcp-kubeconfig.yaml
+    options:
+      disableNameSuffixHash: true
+
+# The k8s MCP image (distroless) has no aws-iam-authenticator. Fetch the static release binary,
+# check its sha256 and hand it to the MCP container through an emptyDir. Pilot only: bake it into
+# a mirrored image later.
+patches:
+  - target: {kind: Deployment, name: holmesgpt-k8s-mcp-server}
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: holmesgpt-k8s-mcp-server
+      spec:
+        template:
+          spec:
+            initContainers:
+              - name: fetch-aws-iam-authenticator
+                image: curlimages/curl:8.10.1
+                command: ["sh", "-c"]
+                args:
+                  - |
+                    set -eu
+                    curl -sSfL -o /opt/holmes-tools/aws-iam-authenticator "$URL"
+                    echo "$SHA256  /opt/holmes-tools/aws-iam-authenticator" | sha256sum -c -
+                    chmod 0755 /opt/holmes-tools/aws-iam-authenticator
+                env:
+                  - name: URL
+                    value: https://github.com/kubernetes-sigs/aws-iam-authenticator/releases/download/v0.7.20/aws-iam-authenticator_0.7.20_linux_amd64
+                  - name: SHA256
+                    value: a60921d38d2b51bc998f37eb1eba81c92aed21d9315a35a01b283ac398c43f87
+                volumeMounts:
+                  - {name: holmes-tools, mountPath: /opt/holmes-tools}
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  readOnlyRootFilesystem: true
+                  runAsNonRoot: true
+                  runAsUser: 100              # curl_user; kubelet cannot check a non-numeric image user
+                  runAsGroup: 101
+                  capabilities: {drop: [ALL]}
+                resources:
+                  requests: {cpu: 10m, memory: 32Mi}
+                  limits: {memory: 64Mi}
+            containers:
+              - name: k8s-mcp
+                env:
+                  - {name: TZ, value: Asia/Ho_Chi_Minh}   # GMT+7 like Slack (2026-10-19); the chart sets only KUBECONFIG here
+                volumeMounts:
+                  - {name: holmes-tools, mountPath: /opt/holmes-tools, readOnly: true}
+            volumes:
+              - name: holmes-tools
+                emptyDir: {sizeLimit: 64Mi}
+  - target:
+      kind: CronJob
+      name: holmes-topology-scan
+    patch: |-
+      apiVersion: batch/v1
+      kind: CronJob
+      metadata:
+        name: holmes-topology-scan
+      spec:
+        jobTemplate:
+          spec:
+            template:
+              metadata:
+                labels:
+                  Owner: devops-team
+                  Project: holmesgpt
+                  App: holmes-topology-scan
+                  Env: production
+  - target:
+      kind: Deployment
+      name: holmes-slackbot
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: holmes-slackbot
+      spec:
+        template:
+          metadata:
+            labels:
+              Owner: devops-team
+              Project: holmesgpt
+              App: holmes-slackbot
+              Env: production
+  - target:
+      kind: Deployment
+      name: holmesgpt-aws-mcp-server
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: holmesgpt-aws-mcp-server
+      spec:
+        template:
+          metadata:
+            labels:
+              Owner: devops-team
+              Project: holmesgpt
+              App: holmesgpt-aws-mcp-server
+              Env: production
+  - target:
+      kind: Deployment
+      name: holmesgpt-gitlab-mcp-server
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: holmesgpt-gitlab-mcp-server
+      spec:
+        template:
+          metadata:
+            labels:
+              Owner: devops-team
+              Project: holmesgpt
+              App: holmesgpt-gitlab-mcp-server
+              Env: production
+  - target:
+      kind: Deployment
+      name: holmesgpt-holmes
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: holmesgpt-holmes
+      spec:
+        template:
+          metadata:
+            labels:
+              Owner: devops-team
+              Project: holmesgpt
+              App: holmesgpt-holmes
+              Env: production
+  - target:
+      kind: Deployment
+      name: holmesgpt-k8s-mcp-server
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: holmesgpt-k8s-mcp-server
+      spec:
+        template:
+          metadata:
+            labels:
+              Owner: devops-team
+              Project: holmesgpt
+              App: holmesgpt-k8s-mcp-server
+              Env: production

@@ -1,0 +1,16 @@
+# holmes-slackbot: answers @mentions in Slack threads with HolmesGPT (README.md). Included from ../kustomization.yaml.
+# Source of truth for the bot: slackbot.py and test_slackbot.py live here, next to the manifests.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: holmesgpt
+
+resources:
+  - externalsecrets.yaml
+  - deployment.yaml
+
+# The bot loads slackbot.py once at start. The name hash stays on, so a change to the script rolls the pod
+# (prune the old ConfigMap on the next sync).
+configMapGenerator:
+  - name: holmes-slackbot-script
+    files:
+      - slackbot.py

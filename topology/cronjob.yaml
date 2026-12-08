@@ -1,0 +1,127 @@
+# Kafka topology scan for Holmes (topology_scan.py): at 00:00 and 12:00 ICT, reads the consumer groups of the
+# core, web and support Kafka clusters, and from their Prometheus the pod inventory and the routes of both
+# uReplicator deployments, and writes ConfigMap holmes-topology. The holmes pod mounts it for topology_lookup and
+# find_topic_producers (values.yaml, toolset platform-topology).
+#
+# Network from ops-hub (10.10.0.0/16): Kafka 9092 on every broker of the three clusters, and the three Prometheus
+# (already open for Holmes).
+#
+# kafka-python is installed by an init container from PyPI, pinned by hash. Pilot only: bake an image later.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: holmes-topology-scan
+  namespace: holmesgpt
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: holmes-topology-scan
+  namespace: holmesgpt
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [holmes-topology]
+    verbs: [get, update]
+  # The first run creates the ConfigMap; create cannot be limited to one name. It is not in git on purpose:
+  # an ArgoCD sync would otherwise reset the scan data.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: holmes-topology-scan
+  namespace: holmesgpt
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: holmes-topology-scan
+subjects:
+  - kind: ServiceAccount
+    name: holmes-topology-scan
+    namespace: holmesgpt
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: holmes-topology-scan
+  namespace: holmesgpt
+spec:
+  schedule: "0 0,12 * * *"
+  timeZone: Asia/Ho_Chi_Minh
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 3000        # 3 clusters x 900 s (CLUSTER_SECONDS) plus inventory and uReplicator
+      ttlSecondsAfterFinished: 259200
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: holmes-topology-scan
+        spec:
+          serviceAccountName: holmes-topology-scan
+          restartPolicy: Never
+          nodeSelector:
+            sre-agent: "true"
+          tolerations:
+            - {key: sre-agent, operator: Equal, value: "true", effect: NoSchedule}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: {type: RuntimeDefault}
+          initContainers:
+            - name: install-kafka-python
+              image: public.ecr.aws/docker/library/python:3.12.7-slim
+              command: ["sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  echo "kafka-python==2.2.15 --hash=sha256:$SHA256" > /tmp/requirements.txt
+                  pip install --quiet --no-cache-dir --disable-pip-version-check --require-hashes --no-deps \
+                    --target /deps -r /tmp/requirements.txt
+              env:
+                - {name: SHA256, value: 84c0993cd4f7f2f01e92d8104ea9bdf631aff72fc5e6ea62eb3bdf1d56528fc3}
+                - {name: HOME, value: /tmp}
+              volumeMounts:
+                - {name: deps, mountPath: /deps}
+                - {name: tmp, mountPath: /tmp}
+              securityContext: &container-security
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {memory: 256Mi}
+          containers:
+            - name: scan
+              image: public.ecr.aws/docker/library/python:3.12.7-slim
+              command: ["python3", "/scripts/topology_scan.py", "--sources", "/scripts/sources.json",
+                        "--configmap", "holmesgpt/holmes-topology"]
+              env:
+                - {name: PYTHONPATH, value: /deps}
+                - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+                - {name: HOME, value: /tmp}
+                - {name: TZ, value: Asia/Ho_Chi_Minh}           # log times in GMT+7 like Slack; the data is stamped in UTC
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: deps, mountPath: /deps, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+              securityContext: *container-security
+              resources:
+                requests: {cpu: 50m, memory: 128Mi}
+                limits: {memory: 512Mi}
+          volumes:
+            - name: scripts
+              configMap:
+                name: holmes-topology-tools
+            - name: deps
+              emptyDir: {sizeLimit: 64Mi}
+            - name: tmp
+              emptyDir: {sizeLimit: 64Mi}

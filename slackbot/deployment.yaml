@@ -1,0 +1,136 @@
+# holmes-slackbot (README.md). Socket Mode is an outbound WebSocket to slack.com, so there is no ingress; the pod
+# reaches Slack through the NAT, like the holmes pod reaches DeepSeek.
+# The stock Python image runs slackbot.py from ConfigMap holmes-slackbot-script. slack_sdk, which has no
+# dependencies of its own, is installed by an init container from PyPI, pinned by hash, like the topology CronJob.
+# A baked image with slack_sdk would skip the install at every start.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: holmes-slackbot
+  namespace: holmesgpt
+  labels:
+    app.kubernetes.io/name: holmes-slackbot
+    app.kubernetes.io/part-of: holmesgpt
+spec:
+  replicas: 1                # Slack spreads events over every open socket, and the dedupe state is in memory
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: holmes-slackbot
+  template:
+    metadata:
+      labels:
+        # Never app: holmes, which Service holmesgpt-holmes and the MCP NetworkPolicies select.
+        app.kubernetes.io/name: holmes-slackbot
+        app.kubernetes.io/part-of: holmesgpt
+    spec:
+      automountServiceAccountToken: false   # the bot never calls the Kubernetes API
+      enableServiceLinks: false
+      nodeSelector:
+        sre-agent: "true"
+      tolerations:
+        - {key: sre-agent, operator: Equal, value: "true", effect: NoSchedule}
+      terminationGracePeriodSeconds: 930    # lets an in-flight investigation (up to 900 s) finish
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: install-slack-sdk
+          image: public.ecr.aws/docker/library/python:3.12.7-slim
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -eu
+              echo "slack_sdk==3.44.1 --hash=sha256:$SHA256" > /tmp/requirements.txt
+              pip install --quiet --no-cache-dir --disable-pip-version-check --require-hashes --no-deps \
+                --target /deps -r /tmp/requirements.txt
+          env:
+            - {name: SHA256, value: 84c0993cd4f7f2f01e92d8104ea9bdf631aff72fc5e6ea62eb3bdf1d56528fc3}
+            - {name: HOME, value: /tmp}
+          volumeMounts:
+            - {name: deps, mountPath: /deps}
+            - {name: tmp, mountPath: /tmp}
+          securityContext: &container-security
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+      containers:
+        - name: slackbot
+          image: public.ecr.aws/docker/library/python:3.12.7-slim
+          command: ["python3", "/app/slackbot.py"]
+          ports:
+            - {name: http, containerPort: 8080}
+          env:
+            - {name: PYTHONPATH, value: /deps}
+            - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+            - {name: PYTHONUNBUFFERED, value: "1"}
+            - {name: HOME, value: /tmp}
+            - {name: TZ, value: Asia/Ho_Chi_Minh}               # GMT+7 like Slack, as on every Holmes component
+            - {name: HOLMES_URL, value: "http://holmesgpt-holmes.holmesgpt.svc"}
+            # deepseek-flash: in the benchmark (../doc/benchmark) it scored like deepseek-pro in about half the time
+            # and at a fraction of the cost. "@holmes pro: ..." asks pro.
+            - {name: HOLMES_MODEL, value: "deepseek-flash"}
+            - {name: HOLMES_MODEL_DEEP, value: "deepseek-pro"}
+            - {name: MENTION_CHANNEL_IDS, value: "*"}           # any channel the bot is invited to
+            # New threads in #sre-agent-playground are investigated without a mention: alerts from any bot there,
+            # and messages from the people in WATCH_USER_IDS (a pasted or forwarded alert, or a question). Needs the message.channels event in the Slack app (message.groups for a private channel).
+            - {name: WATCH_CHANNEL_IDS, value: "C0000000001"}
+            - {name: ALERT_BOT_IDS, value: ""}                  # any bot
+            - {name: WATCH_HUMAN_MESSAGES, value: "true"}
+            - {name: SKIP_PATTERN, value: '\[RESOLVED|incident resolved|\[[^\]]*(dev|stg|staging)[^\]]*\]'}
+            # Slack member IDs (U...) of who may ask with an @mention, comma-separated; empty = anyone in a channel the
+            # bot was invited to. Whose new messages in WATCH_CHANNEL_IDS start an investigation without a mention:
+            # only WATCH_USER_IDS, or every message in the channel would be one.
+            - {name: MENTION_USER_IDS, value: ""}
+            - {name: WATCH_USER_IDS, value: "U0000000001"}
+            - {name: MAX_INVESTIGATIONS_PER_HOUR, value: "20"}  # cost cap over a sliding hour
+            - {name: WORKERS, value: "2"}
+            # "@sre-agent CREATE RCA" in a thread: Holmes drafts the RCA, the bot opens an MR in this project.
+            # Off while RCA_GITLAB_TOKEN (Secret holmes-slackbot) is empty.
+            - {name: RCA_GITLAB_PROJECT, value: "example-org/sre/holmes-sre-skills"}
+            - {name: RCA_TARGET_BRANCH, value: "main"}
+          envFrom:
+            - secretRef:
+                name: holmes-slackbot   # SLACK_BOT_TOKEN, SLACK_APP_TOKEN, HOLMES_API_KEY, RCA_GITLAB_TOKEN
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 20m, memory: 96Mi}
+            limits: {memory: 256Mi}
+          securityContext: *container-security
+          volumeMounts:
+            - {name: script, mountPath: /app, readOnly: true}
+            - {name: deps, mountPath: /deps, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: script
+          configMap:
+            name: holmes-slackbot-script
+        - name: deps
+          emptyDir: {sizeLimit: 64Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+---
+# No ingress. This Service only exposes /healthz, /readyz and /metrics inside the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: holmes-slackbot
+  namespace: holmesgpt
+  labels:
+    app.kubernetes.io/name: holmes-slackbot
+spec:
+  selector:
+    app.kubernetes.io/name: holmes-slackbot
+  ports:
+    - {name: http, port: 8080, targetPort: http}

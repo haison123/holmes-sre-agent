@@ -1,0 +1,28 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tool unit tests (standard library only)
+        run: |
+          for d in prom es edge changes sentry rca; do
+            (cd "$d" && python -m unittest -v) || exit 1
+          done
+      - name: Slack bot unit tests
+        run: |
+          pip install slack_sdk==3.44.1
+          cd slackbot && python -m unittest -v
+      - name: Compile the topology and benchmark scripts
+        run: python -m py_compile topology/*.py doc/benchmark/harness/*.py local-scripts/holmes-chat.py

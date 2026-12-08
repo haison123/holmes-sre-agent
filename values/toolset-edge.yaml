@@ -1,0 +1,55 @@
+# holmesgpt values: toolset platform-edge, the outside services prd depends on (code: ../edge/edge_tools.py).
+# Merged with ../values.yaml through kustomization.yaml (additionalValuesFiles).
+# Why: a CDN or cloud-provider outage looks like an application fault from inside the cluster. Kong logs show only
+# 499s or 5xx, and without a view of the edge the model blames whatever else changed in the same minutes (a crawler,
+# a rollout). A request through Cloudflare and the providers' status pages tell the two apart. The status pages are
+# public JSON (Statuspage v2, the AWS health feed, status.io, Slack's API) and the holmes pod reaches the internet.
+# The probe refuses internal addresses, so it cannot reach the instance metadata or prd services.
+# The instructions are Jinja-rendered: never write double braces or brace-percent in them.
+toolsets:
+  platform-edge:
+    description: "Outside services prd depends on: status pages of Cloudflare, AWS, GitLab.com, Slack, Docker Hub and GitHub, and requests to public hosts through the internet."
+    llm_instructions: |
+      Outside services (toolset platform-edge). Cloudflare is in front of every website and API; GitLab.com,
+      AWS, Slack, Docker Hub and GitHub serve code, CI, images, infrastructure and alerts. Not every failure is in
+      our pods.
+      - Look at the edge before blaming our pods: when errors rise on many hosts or for every kind of client in the
+        same minute, when Kong's upstream answered fast but requests still ended in 499 or 5xx or took long, or when
+        a CI job, an ArgoCD sync, an image pull or a Slack post fails. Call provider_status and http_probe in the
+        same turn.
+      - http_probe a failing host and a healthy host on the same origin. A 52x carries Cloudflare's reason (522:
+        it could not connect to the origin in time). A fast 200 now means it is over or was elsewhere, not that it
+        never happened.
+      - A status page posts late, often 20 to 30 minutes after the first errors, and its start time is when
+        the provider noticed. An incident there fits when it covers the failing path (region, data center,
+        product) and our own data shows its pattern; a clean page does not clear a provider.
+      - Name the provider's incident by its title and give its times in ICT.
+    tools:
+      - name: provider_status
+        description: >-
+          Open and recent incidents on the status pages of the outside services prd depends on, in ICT: cloudflare
+          (and its Ashburn and Singapore data centers in front of our origins), aws (events in ap-southeast-1,
+          us-east-1 and global), gitlab (GitLab.com), slack, docker (Docker Hub) and github. Each
+          incident with its impact, start, end or open, affected components and last update. About 3 seconds.
+        parameters:
+          providers:
+            type: string
+            required: false
+            description: Comma-separated, e.g. cloudflare,gitlab; all when left out.
+          start:
+            type: string
+            required: false
+            description: >-
+              Keep incidents open at any time since then: UTC, with +07:00, or now-6h (default now-2h). AWS and GitLab
+              publish open incidents only.
+        command: python3 /etc/holmes/edge-tools/edge_tools.py status {{ providers or "all" }} {{ start or "none" }}
+      - name: http_probe
+        description: >-
+          GET up to 6 public URLs or hosts now, from the holmes pod in APAC, without following redirects: status
+          (with Cloudflare's reason for a 52x), connect and TLS time, time to the first byte, total time, size, and the
+          Cloudflare data center that answered. Internal addresses are refused. At most 25 seconds.
+        parameters:
+          urls:
+            type: string
+            description: Space-separated URLs or hosts, e.g. https://store.example.com/ api.example.net gitlab.com
+        command: python3 /etc/holmes/edge-tools/edge_tools.py probe {{ urls }}

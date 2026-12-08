@@ -1,0 +1,50 @@
+# holmesgpt values: toolset platform-changes, what changed on a prd cluster in a time window (code: ../changes/).
+# Merged with ../values.yaml through kustomization.yaml (additionalValuesFiles).
+# Why: in benchmark runs on a 503 incident the model often skipped the GitOps commit, and sometimes took the commit
+# time for the rollout time. One call now returns rollouts with old and new tags, the nodes of the new pods, the
+# commit, and the app repo's compare link, in ICT; in a few seconds and a handful of GitLab calls.
+# The script asks Prometheus with the time parameter of the HTTP API (a past window works) and GitLab with
+# GITLAB_API_TOKEN from holmes-llm (read_api). It assumes one GitOps repo per cluster (example-org/gitops/<cluster>)
+# and app images in the GitLab registry of their project; see the docstring of changes.py. It prints a few dozen lines
+# at most.
+# The instructions are Jinja-rendered: never write double braces or brace-percent in them.
+toolsets:
+  platform-changes:
+    description: "What changed on a prd cluster in a time window: rollouts with old and new image, nodes of the new pods, the GitOps commit and the app diff, other GitOps commits, nodes that joined or left."
+    llm_instructions: |
+      Changes (toolset platform-changes). For any incident or alert, call changes as soon as its time is pinned, over
+      the hour before the first error. It replaces looking up ReplicaSets, image tags and GitOps commits by hand, and
+      gives times in ICT.
+      - A rollout in the list is a candidate, not a cause. It is the trigger only when its pods or its service are
+        in the failure path: the failing node, the failing service, or something the failing service calls.
+      - A rollout marked with * put new pods on the node you named.
+      - "same image" means a restart or a config change. "older ReplicaSet scaled up again" means a rollback, such
+        as an ArgoCD sync back to an older tag, or a scale-up from zero.
+      - "changed outside GitOps" means a CI job or kubectl patched the image: git does not show it.
+      - Quote the commit and compare links as printed.
+    tools:
+      - name: changes
+        description: >-
+          Rollouts (new or revived ReplicaSets, new StatefulSet revisions) on a prd cluster in a UTC window, newest
+          first. Each comes with its time, old and new image tag, the nodes of its new pods, the GitOps commit that
+          deployed it (short id, author, time, link), and the app repo's compare link with its newest commits. Then
+          the other GitOps commits and the nodes that joined or left. Times in ICT and UTC. About 5 to 10 seconds;
+          windows up to 24 hours. DaemonSets are not covered.
+        parameters:
+          cluster:
+            type: string
+            enum: [prod-core, prod-web, prod-support]
+            description: Cluster whose rollouts to list; its Prometheus and GitOps repo come with it.
+          start:
+            type: string
+            description: UTC start or one with an offset, e.g. 2026-01-15T02:30:00Z, 2026-01-15T09:30:00+07:00 or now-1h.
+          end:
+            type: string
+            description: UTC end or one with an offset, e.g. 2026-01-15T03:30:00Z, 2026-01-15T10:30:00+07:00 or now.
+          node:
+            type: string
+            required: false
+            description: >-
+              Full node name, e.g. ip-10-0-1-23.ap-southeast-1.compute.internal. Marks the rollouts whose new pods
+              ran on it.
+        command: python3 /etc/holmes/changes-tools/changes.py {{ cluster }} {{ start }} {{ end }} {{ node or "none" }}
